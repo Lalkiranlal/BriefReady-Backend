@@ -94,7 +94,7 @@ async function tryGemini(
 ): Promise<Record<string, unknown>> {
   const ai = new GoogleGenAI({ apiKey });
   const timeoutPromise = new Promise<never>((_, reject) =>
-    setTimeout(() => reject(new Error('Gemini timeout after 12s')), 12000)
+    setTimeout(() => reject(new Error('Gemini timeout after 45s')), 45000)
   );
   const response = await Promise.race([
     ai.models.generateContent({
@@ -128,7 +128,7 @@ async function tryOpenAICompatible(params: {
   const { providerName, baseUrl, apiKey, model, systemInstruction, rawRequest, extraHeaders } = params;
   const res = await fetch(baseUrl, {
     method: 'POST',
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(30000),
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,

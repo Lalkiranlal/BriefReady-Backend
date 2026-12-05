@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import { analyzeRouter } from './routes/analyze.js';
 import { parseDocumentRouter } from './routes/parseDocument.js';
+import { exportDocumentRouter } from './routes/exportDocument.js';
 
 const app = express();
 const port = Number(process.env.PORT) || 4000;
@@ -17,6 +18,7 @@ app.get('/health', (_req, res) => {
 
 app.use('/api', analyzeRouter);
 app.use('/api', parseDocumentRouter);
+app.use('/api', exportDocumentRouter);
 
 app.listen(port, () => {
   console.log(`BriefReady backend listening on http://localhost:${port}`);
