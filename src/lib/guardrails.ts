@@ -6,9 +6,10 @@ import type {
 
 export function isVerbatimQuote(rawRequest: string, quote: string | null | undefined): boolean {
   if (!quote) return false;
-  const trimmed = quote.trim();
-  if (trimmed.length === 0) return false;
-  return rawRequest.toLowerCase().includes(trimmed.toLowerCase());
+  const normalize = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const normalizedQuote = normalize(quote);
+  if (normalizedQuote.length === 0) return false;
+  return normalize(rawRequest).includes(normalizedQuote);
 }
 
 export function applyZeroAssumptionGuardrails(
