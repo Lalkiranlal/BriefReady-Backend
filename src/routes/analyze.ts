@@ -49,7 +49,8 @@ ZERO-ASSUMPTION RULE:
 5. If not mentioned, set exactQuote to null, status to MISSING, and briefFieldValue = "To be confirmed".
 6. Deduplicate clientQuestions (P1, P2, P3) tagged with originating lensIds.
 7. Surface top 2-3 critical blockers in roadblockers linked to unblockingQuestionId.
-8. Split projectPlan into READY tasks (strictly from CONFIRMED items) and BLOCKED tasks (linked to blockedByQuestionId).`;
+8. Split projectPlan into READY tasks (strictly from CONFIRMED items) and BLOCKED tasks (linked to blockedByQuestionId).
+9. Keep every finding, roadblockImpact, and whyItMatters concise (1 crisp sentence) for low-latency output.`;
 }
 
 analyzeRouter.post('/analyze', async (req, res) => {

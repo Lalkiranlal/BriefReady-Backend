@@ -93,16 +93,22 @@ async function tryGemini(
   rawRequest: string
 ): Promise<Record<string, unknown>> {
   const ai = new GoogleGenAI({ apiKey });
-  const response = await ai.models.generateContent({
-    model,
-    contents: `Analyze this client inquiry:\n\n"""\n${rawRequest}\n"""`,
-    config: {
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: ANALYSIS_RESPONSE_SCHEMA,
-      temperature: 0.1,
-    },
-  });
+  const timeoutPromise = new Promise<never>((_, reject) =>
+    setTimeout(() => reject(new Error('Gemini timeout after 12s')), 12000)
+  );
+  const response = await Promise.race([
+    ai.models.generateContent({
+      model,
+      contents: `Analyze this client inquiry:\n\n"""\n${rawRequest}\n"""`,
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: ANALYSIS_RESPONSE_SCHEMA,
+        temperature: 0.1,
+      },
+    }),
+    timeoutPromise,
+  ]);
 
   if (!response.text) {
     throw new Error('Empty response from Gemini.');
@@ -122,6 +128,7 @@ async function tryOpenAICompatible(params: {
   const { providerName, baseUrl, apiKey, model, systemInstruction, rawRequest, extraHeaders } = params;
   const res = await fetch(baseUrl, {
     method: 'POST',
+    signal: AbortSignal.timeout(15000),
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
@@ -255,9 +262,9 @@ export async function runWithMultiProviderFailover(
   };
 
   const defaultOrder: ProviderId[] = [
-    'gemini',
     'groq',
     'sambanova',
+    'gemini',
     'nvidia',
     'openrouter',
     'huggingface',
