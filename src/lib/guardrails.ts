@@ -13,12 +13,27 @@ export function isVerbatimQuote(rawRequest: string, quote: string | null | undef
 
 export function applyZeroAssumptionGuardrails(
   rawRequest: string,
-  payload: Omit<AnalysisResponse, 'rawRequest' | 'readinessScore' | 'readinessLabel' | 'meta'>,
+  payload: Partial<
+    Omit<AnalysisResponse, 'rawRequest' | 'readinessScore' | 'readinessLabel' | 'meta'>
+  >,
   meta: { model: string; mode: 'gemini' | 'demo' }
 ): AnalysisResponse {
   let downgradedCount = 0;
 
-  const verifiedAuditItems: PerspectiveAuditItem[] = payload.auditItems.map((item) => {
+  const auditItemsInput = Array.isArray(payload.auditItems) ? payload.auditItems : [];
+  const briefInput = payload.brief ?? {
+    projectTitle: 'Untitled Client Brief',
+    summary: 'To be confirmed',
+    deliverables: [],
+    timeline: 'To be confirmed',
+    budgetOrTier: 'To be confirmed',
+    constraintsOrFormats: 'To be confirmed',
+    signOffOwner: 'To be confirmed',
+  };
+  const deliverablesInput = Array.isArray(briefInput.deliverables) ? briefInput.deliverables : [];
+  const vagueTermsInput = Array.isArray(payload.vagueTerms) ? payload.vagueTerms : [];
+
+  const verifiedAuditItems: PerspectiveAuditItem[] = auditItemsInput.map((item) => {
     if (item.status === 'MISSING') {
       return {
         ...item,
@@ -51,7 +66,7 @@ export function applyZeroAssumptionGuardrails(
     return item;
   });
 
-  const verifiedDeliverables = payload.brief.deliverables.map((d) => {
+  const verifiedDeliverables = deliverablesInput.map((d) => {
     if (d.confirmed && !isVerbatimQuote(rawRequest, d.exactQuote)) {
       downgradedCount += 1;
       return {
@@ -63,7 +78,7 @@ export function applyZeroAssumptionGuardrails(
     return d;
   });
 
-  const verifiedVagueTerms: VagueTermHighlight[] = payload.vagueTerms.filter((v) =>
+  const verifiedVagueTerms: VagueTermHighlight[] = vagueTermsInput.filter((v) =>
     isVerbatimQuote(rawRequest, v.phrase)
   );
 
@@ -77,15 +92,22 @@ export function applyZeroAssumptionGuardrails(
 
   return {
     rawRequest,
+    detectedDomain: payload.detectedDomain || 'General Freelance Project',
+    activeLenses: Array.isArray(payload.activeLenses) ? payload.activeLenses : [],
     readinessScore,
     readinessLabel,
     auditItems: verifiedAuditItems,
-    roadblockers: payload.roadblockers,
-    questions: payload.questions,
-    projectPlan: payload.projectPlan,
+    roadblockers: Array.isArray(payload.roadblockers) ? payload.roadblockers : [],
+    questions: Array.isArray(payload.questions) ? payload.questions : [],
+    projectPlan: Array.isArray(payload.projectPlan) ? payload.projectPlan : [],
     brief: {
-      ...payload.brief,
+      projectTitle: briefInput.projectTitle || 'Untitled Client Brief',
+      summary: briefInput.summary || 'To be confirmed',
       deliverables: verifiedDeliverables,
+      timeline: briefInput.timeline || 'To be confirmed',
+      budgetOrTier: briefInput.budgetOrTier || 'To be confirmed',
+      constraintsOrFormats: briefInput.constraintsOrFormats || 'To be confirmed',
+      signOffOwner: briefInput.signOffOwner || 'To be confirmed',
     },
     vagueTerms: verifiedVagueTerms,
     meta: {

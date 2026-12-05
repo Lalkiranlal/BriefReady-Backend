@@ -1,0 +1,366 @@
+import { GoogleGenAI } from '@google/genai';
+import { ANALYSIS_RESPONSE_SCHEMA } from './schema.js';
+
+export type ProviderId =
+  | 'gemini'
+  | 'groq'
+  | 'sambanova'
+  | 'nvidia'
+  | 'openrouter'
+  | 'huggingface'
+  | 'mistral'
+  | 'deepseek';
+export type ProviderPreference = 'auto' | ProviderId;
+
+export interface ProviderResult {
+  parsed: Record<string, unknown>;
+  model: string;
+  provider: ProviderId;
+}
+
+function parseKeys(single?: string, multi?: string): string[] {
+  const combined = [single, multi].filter(Boolean).join(',');
+  return Array.from(
+    new Set(
+      combined
+        .split(',')
+        .map((k) => k.trim())
+        .filter(Boolean)
+    )
+  );
+}
+
+function isSwitchableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('429') ||
+    msg.includes('503') ||
+    msg.includes('502') ||
+    msg.includes('500') ||
+    msg.includes('404') ||
+    msg.includes('402') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('NOT_FOUND') ||
+    msg.includes('rate_limit') ||
+    msg.includes('Rate limit')
+  );
+}
+
+const JSON_CONTRACT_HINT = `
+Return ONLY valid JSON matching this exact structure (no markdown fences, no commentary):
+{
+  "detectedDomain": "string",
+  "activeLenses": [
+    { "id": "UPPER_SNAKE", "roleTitle": "string", "shortTitle": "string", "focusSummary": "string", "isRoadblocker": false }
+  ],
+  "auditItems": [
+    {
+      "dimension": "DELIVERABLES | SCOPE | CLIENT_INPUTS | STYLE_DIRECTION | TIMELINE | CONSTRAINTS | DONE_CRITERIA",
+      "lensId": "must match activeLenses[].id",
+      "exactQuote": "verbatim substring from client request OR null",
+      "status": "CONFIRMED | UNCLEAR | MISSING",
+      "finding": "string",
+      "roadblockImpact": "string (required when UNCLEAR or MISSING)",
+      "briefFieldValue": "confirmed value OR 'To be confirmed'"
+    }
+  ],
+  "roadblockers": [
+    { "title": "string", "severity": "HIGH | MEDIUM", "blockedLensIds": ["string"], "whyItStallsWork": "string", "unblockingQuestionId": "q1" }
+  ],
+  "questions": [
+    { "id": "q1", "priority": "P1 | P2 | P3", "question": "string", "whyItMatters": "string", "lensIds": ["string"], "unlocksPhase": "string" }
+  ],
+  "projectPlan": [
+    { "id": "t1", "title": "string", "phase": "string", "lensIds": ["string"], "status": "READY | BLOCKED", "blockedByQuestionId": "q1 or null" }
+  ],
+  "brief": {
+    "projectTitle": "string",
+    "summary": "string",
+    "deliverables": [{ "id": "d1", "label": "string", "confirmed": true, "exactQuote": "string or null" }],
+    "timeline": "string",
+    "budgetOrTier": "string",
+    "constraintsOrFormats": "string",
+    "signOffOwner": "string"
+  },
+  "vagueTerms": [{ "phrase": "verbatim phrase", "reason": "string", "lensId": "string" }]
+}`;
+
+async function tryGemini(
+  apiKey: string,
+  model: string,
+  systemInstruction: string,
+  rawRequest: string
+): Promise<Record<string, unknown>> {
+  const ai = new GoogleGenAI({ apiKey });
+  const response = await ai.models.generateContent({
+    model,
+    contents: `Analyze this client inquiry:\n\n"""\n${rawRequest}\n"""`,
+    config: {
+      systemInstruction,
+      responseMimeType: 'application/json',
+      responseSchema: ANALYSIS_RESPONSE_SCHEMA,
+      temperature: 0.1,
+    },
+  });
+
+  if (!response.text) {
+    throw new Error('Empty response from Gemini.');
+  }
+  return JSON.parse(response.text) as Record<string, unknown>;
+}
+
+async function tryOpenAICompatible(params: {
+  providerName: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  systemInstruction: string;
+  rawRequest: string;
+  extraHeaders?: Record<string, string>;
+}): Promise<Record<string, unknown>> {
+  const { providerName, baseUrl, apiKey, model, systemInstruction, rawRequest, extraHeaders } = params;
+  const res = await fetch(baseUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+      ...extraHeaders,
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.1,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: `${systemInstruction}\n\n${JSON_CONTRACT_HINT}` },
+        { role: 'user', content: `Analyze this client inquiry:\n\n"""\n${rawRequest}\n"""` },
+      ],
+    }),
+  });
+
+  const payload = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+    error?: { message?: string; code?: string };
+  };
+
+  if (!res.ok) {
+    throw new Error(`${providerName} ${res.status}: ${payload.error?.message || res.statusText}`);
+  }
+
+  const content = payload.choices?.[0]?.message?.content;
+  if (!content) {
+    throw new Error(`Empty response from ${providerName}.`);
+  }
+  return JSON.parse(content) as Record<string, unknown>;
+}
+
+export function hasAnyConfiguredProvider(): boolean {
+  const geminiKeys = parseKeys(process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEYS);
+  const groqKeys = parseKeys(process.env.GROQ_API_KEY, process.env.GROQ_API_KEYS);
+  const sambanovaKeys = parseKeys(process.env.SAMBANOVA_API_KEY, process.env.SAMBANOVA_API_KEYS);
+  const nvidiaKeys = parseKeys(process.env.NVIDIA_API_KEY, process.env.NVIDIA_API_KEYS);
+  const openrouterKeys = parseKeys(process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEYS);
+  const hfKeys = parseKeys(process.env.HUGGINGFACE_API_KEY, process.env.HUGGINGFACE_API_KEYS);
+  const mistralKeys = parseKeys(process.env.MISTRAL_API_KEY, process.env.MISTRAL_API_KEYS);
+  const deepseekKeys = parseKeys(process.env.DEEPSEEK_API_KEY, process.env.DEEPSEEK_API_KEYS);
+  return (
+    geminiKeys.length > 0 ||
+    groqKeys.length > 0 ||
+    sambanovaKeys.length > 0 ||
+    nvidiaKeys.length > 0 ||
+    openrouterKeys.length > 0 ||
+    hfKeys.length > 0 ||
+    mistralKeys.length > 0 ||
+    deepseekKeys.length > 0
+  );
+}
+
+export async function runWithMultiProviderFailover(
+  preference: ProviderPreference,
+  systemInstruction: string,
+  rawRequest: string
+): Promise<ProviderResult> {
+  const keysByProvider: Record<ProviderId, string[]> = {
+    gemini: parseKeys(process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEYS),
+    groq: parseKeys(process.env.GROQ_API_KEY, process.env.GROQ_API_KEYS),
+    sambanova: parseKeys(process.env.SAMBANOVA_API_KEY, process.env.SAMBANOVA_API_KEYS),
+    nvidia: parseKeys(process.env.NVIDIA_API_KEY, process.env.NVIDIA_API_KEYS),
+    openrouter: parseKeys(process.env.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEYS),
+    huggingface: parseKeys(process.env.HUGGINGFACE_API_KEY, process.env.HUGGINGFACE_API_KEYS),
+    mistral: parseKeys(process.env.MISTRAL_API_KEY, process.env.MISTRAL_API_KEYS),
+    deepseek: parseKeys(process.env.DEEPSEEK_API_KEY, process.env.DEEPSEEK_API_KEYS),
+  };
+
+  const modelsByProvider: Record<ProviderId, string[]> = {
+    gemini: Array.from(
+      new Set([
+        process.env.GEMINI_MODEL?.trim() || 'gemini-3.8-flash',
+        'gemini-3.8-flash',
+        'gemini-3.5-flash-lite',
+        'gemini-3.5-flash',
+        'gemini-4-hydrogen',
+      ])
+    ),
+    groq: Array.from(
+      new Set([
+        process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b',
+        'openai/gpt-oss-120b',
+        'llama-3.3-70b-versatile',
+        'llama-3.1-8b-instant',
+      ])
+    ),
+    sambanova: Array.from(
+      new Set([
+        process.env.SAMBANOVA_MODEL?.trim() || 'Meta-Llama-3.3-70B-Instruct',
+        'Meta-Llama-3.3-70B-Instruct',
+        'Meta-Llama-3.1-8B-Instruct',
+      ])
+    ),
+    nvidia: Array.from(
+      new Set([
+        process.env.NVIDIA_MODEL?.trim() || 'meta/llama-3.3-70b-instruct',
+        'meta/llama-3.3-70b-instruct',
+        'qwen/qwen2.5-72b-instruct',
+      ])
+    ),
+    openrouter: Array.from(
+      new Set([
+        process.env.OPENROUTER_MODEL?.trim() || 'openai/gpt-4o',
+        'openai/gpt-4o',
+        'openai/gpt-4o-mini',
+        'meta-llama/llama-3.3-70b-instruct:free',
+      ])
+    ),
+    huggingface: Array.from(
+      new Set([
+        process.env.HUGGINGFACE_MODEL?.trim() || 'meta-llama/Llama-3.3-70B-Instruct',
+        'meta-llama/Llama-3.3-70B-Instruct',
+        'Qwen/Qwen2.5-72B-Instruct',
+      ])
+    ),
+    mistral: Array.from(
+      new Set([
+        process.env.MISTRAL_MODEL?.trim() || 'mistral-small-latest',
+        'mistral-small-latest',
+        'open-mistral-nemo',
+      ])
+    ),
+    deepseek: Array.from(
+      new Set([
+        process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat',
+        'deepseek-chat',
+        'deepseek-reasoner',
+      ])
+    ),
+  };
+
+  const defaultOrder: ProviderId[] = [
+    'gemini',
+    'groq',
+    'sambanova',
+    'nvidia',
+    'openrouter',
+    'huggingface',
+    'mistral',
+    'deepseek',
+  ];
+  const providerOrder: ProviderId[] =
+    preference === 'auto'
+      ? defaultOrder
+      : [preference, ...defaultOrder.filter((p) => p !== preference)];
+
+  let lastError: unknown;
+
+  for (const provider of providerOrder) {
+    const keys = keysByProvider[provider];
+    const models = modelsByProvider[provider];
+
+    for (const key of keys) {
+      for (const model of models) {
+        try {
+          let parsed: Record<string, unknown>;
+          if (provider === 'gemini') {
+            parsed = await tryGemini(key, model, systemInstruction, rawRequest);
+          } else if (provider === 'groq') {
+            parsed = await tryOpenAICompatible({
+              providerName: 'Groq',
+              baseUrl: 'https://api.groq.com/openai/v1/chat/completions',
+              apiKey: key,
+              model,
+              systemInstruction,
+              rawRequest,
+            });
+          } else if (provider === 'sambanova') {
+            parsed = await tryOpenAICompatible({
+              providerName: 'SambaNova',
+              baseUrl: 'https://api.sambanova.ai/v1/chat/completions',
+              apiKey: key,
+              model,
+              systemInstruction,
+              rawRequest,
+            });
+          } else if (provider === 'nvidia') {
+            parsed = await tryOpenAICompatible({
+              providerName: 'NVIDIA',
+              baseUrl: 'https://integrate.api.nvidia.com/v1/chat/completions',
+              apiKey: key,
+              model,
+              systemInstruction,
+              rawRequest,
+            });
+          } else if (provider === 'openrouter') {
+            parsed = await tryOpenAICompatible({
+              providerName: 'OpenRouter',
+              baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
+              apiKey: key,
+              model,
+              systemInstruction,
+              rawRequest,
+              extraHeaders: { 'X-Title': 'BriefReady' },
+            });
+          } else if (provider === 'huggingface') {
+            parsed = await tryOpenAICompatible({
+              providerName: 'HuggingFace',
+              baseUrl: 'https://router.huggingface.co/v1/chat/completions',
+              apiKey: key,
+              model,
+              systemInstruction,
+              rawRequest,
+            });
+          } else if (provider === 'mistral') {
+            parsed = await tryOpenAICompatible({
+              providerName: 'Mistral',
+              baseUrl: 'https://api.mistral.ai/v1/chat/completions',
+              apiKey: key,
+              model,
+              systemInstruction,
+              rawRequest,
+            });
+          } else {
+            parsed = await tryOpenAICompatible({
+              providerName: 'DeepSeek',
+              baseUrl: 'https://api.deepseek.com/v1/chat/completions',
+              apiKey: key,
+              model,
+              systemInstruction,
+              rawRequest,
+            });
+          }
+
+          return { parsed, model, provider };
+        } catch (err) {
+          lastError = err;
+          if (isSwitchableError(err)) {
+            const msg = err instanceof Error ? err.message : String(err);
+            console.warn(`[${provider}/${model}] unavailable (${msg.slice(0, 110)}), failing over...`);
+            continue;
+          }
+          console.warn(`[${provider}/${model}] failed, trying next available key/provider...`);
+          break;
+        }
+      }
+    }
+  }
+
+  throw lastError ?? new Error('No configured AI provider succeeded.');
+}
