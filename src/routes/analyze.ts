@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Type, type Schema } from '@google/genai';
 import { Router } from 'express';
 import { applyZeroAssumptionGuardrails } from '../lib/guardrails.js';
 import {
@@ -163,6 +164,113 @@ analyzeRouter.post('/analyze', async (req, res) => {
   } catch (err) {
     console.error('Analyze API error:', err);
     const message = err instanceof Error ? err.message : 'Unexpected analysis error';
+    res.status(500).json({ error: message });
+  }
+});
+
+const CHAT_RESPONSE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  propertyOrdering: ['reply', 'shouldReanalyze'],
+  required: ['reply', 'shouldReanalyze'],
+  properties: {
+    reply: {
+      type: Type.STRING,
+      description:
+        'Concise, helpful reply as BriefReady Virtual Review Board bot, grounded strictly in the client brief and Zero-Assumption Rule.',
+    },
+    shouldReanalyze: {
+      type: Type.BOOLEAN,
+      description:
+        'True ONLY if the user provided new project facts, client answers, deliverables, timeline, budget, or scope constraints that should be appended and re-audited.',
+    },
+  },
+};
+
+const CHAT_JSON_HINT = `Return ONLY valid JSON:
+{
+  "reply": "string",
+  "shouldReanalyze": false
+}`;
+
+analyzeRouter.post('/chat', async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as {
+      message?: string;
+      rawRequest?: string;
+      analysis?: Partial<AnalysisResponse> | null;
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+      providerPreference?: ProviderPreference;
+    };
+
+    const message = (body.message ?? '').trim();
+    if (!message) {
+      res.status(400).json({ error: 'Message is required.' });
+      return;
+    }
+
+    const rawRequest = (body.rawRequest ?? '').trim();
+    const providerPreference: ProviderPreference = body.providerPreference ?? 'auto';
+    const recentHistory = (body.history ?? []).slice(-8);
+
+    if (!hasAnyConfiguredProvider()) {
+      const hasBrief = Boolean(rawRequest);
+      res.json({
+        reply: hasBrief
+          ? 'Demo Mode: I noted your message. Add an AI provider key in backend/.env for live conversational Q&A, or edit the brief directly.'
+          : 'Hi! Paste a client inquiry or upload a .docx, .pdf, .md, or .csv file, then click Run Virtual Review — or ask me anything about scoping.',
+        shouldReanalyze: false,
+        model: 'Demo Mode',
+      });
+      return;
+    }
+
+    const analysisSummary = body.analysis
+      ? `Current Audit Summary:
+- Domain: ${body.analysis.detectedDomain ?? 'Unknown'}
+- Readiness: ${body.analysis.readinessScore ?? 0}% (${body.analysis.readinessLabel ?? 'N/A'})
+- Roadblockers: ${(body.analysis.roadblockers ?? []).map((r) => r.title).join('; ') || 'None'}
+- Open Questions: ${(body.analysis.questions ?? []).map((q) => `[${q.priority}] ${q.question}`).join(' | ') || 'None'}`
+      : 'No audit has been run yet.';
+
+    const historyText =
+      recentHistory.length > 0
+        ? recentHistory.map((m) => `${m.role === 'user' ? 'User' : 'BriefReady'}: ${m.content}`).join('\n')
+        : 'None';
+
+    const systemInstruction = `You are the BriefReady Virtual Review Board assistant. You help freelancers and agencies clarify client briefs, spot risks, draft client replies, and incorporate new project details while strictly following the Zero-Assumption Rule (never invent unstated specs, deadlines, or budgets).
+
+Rules:
+- Keep replies concise, practical, and directly grounded in the brief and audit summary below.
+- If the user is asking a question, asking for advice, drafting a client email, or greeting you, answer directly and set shouldReanalyze = false.
+- If the user is providing NEW project details, client answers, constraints, deliverables, timeline, or budget (e.g. "Client confirmed 5 pages and $3,000 budget" or "Add mobile responsiveness"), acknowledge what will be added and set shouldReanalyze = true.`;
+
+    const userContent = `Client Brief:\n"""\n${rawRequest || '(No brief pasted yet)'}\n"""\n\n${analysisSummary}\n\nRecent Chat:\n${historyText}\n\nUser Message:\n"""\n${message}\n"""`;
+
+    const { parsed, model, provider } = await runWithMultiProviderFailover(
+      providerPreference,
+      systemInstruction,
+      rawRequest || message,
+      {
+        schema: CHAT_RESPONSE_SCHEMA,
+        jsonHint: CHAT_JSON_HINT,
+        userContent,
+      }
+    );
+
+    const reply =
+      typeof parsed.reply === 'string' && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : 'Got it — I have updated the session context.';
+    const shouldReanalyze = Boolean(parsed.shouldReanalyze);
+
+    res.json({
+      reply,
+      shouldReanalyze,
+      model: `${provider}:${model}`,
+    });
+  } catch (err) {
+    console.error('Chat API error:', err);
+    const message = err instanceof Error ? err.message : 'Unexpected chat error';
     res.status(500).json({ error: message });
   }
 });

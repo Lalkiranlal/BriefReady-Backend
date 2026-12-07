@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, type Schema } from '@google/genai';
 import { ANALYSIS_RESPONSE_SCHEMA } from './schema.js';
 
 export type ProviderId =
@@ -87,11 +87,18 @@ Return ONLY valid JSON matching this exact structure (no markdown fences, no com
   "vagueTerms": [{ "phrase": "verbatim phrase", "reason": "string", "lensId": "string" }]
 }`;
 
+export interface FailoverOptions {
+  schema?: Schema;
+  jsonHint?: string;
+  userContent?: string;
+}
+
 async function tryGemini(
   apiKey: string,
   model: string,
   systemInstruction: string,
-  rawRequest: string
+  userContent: string,
+  schema: Schema
 ): Promise<Record<string, unknown>> {
   const ai = new GoogleGenAI({ apiKey });
   const timeoutPromise = new Promise<never>((_, reject) =>
@@ -100,11 +107,11 @@ async function tryGemini(
   const response = await Promise.race([
     ai.models.generateContent({
       model,
-      contents: `Analyze this client inquiry:\n\n"""\n${rawRequest}\n"""`,
+      contents: userContent,
       config: {
         systemInstruction,
         responseMimeType: 'application/json',
-        responseSchema: ANALYSIS_RESPONSE_SCHEMA,
+        responseSchema: schema,
         temperature: 0,
       },
     }),
@@ -123,10 +130,20 @@ async function tryOpenAICompatible(params: {
   apiKey: string;
   model: string;
   systemInstruction: string;
-  rawRequest: string;
+  userContent: string;
+  jsonHint: string;
   extraHeaders?: Record<string, string>;
 }): Promise<Record<string, unknown>> {
-  const { providerName, baseUrl, apiKey, model, systemInstruction, rawRequest, extraHeaders } = params;
+  const {
+    providerName,
+    baseUrl,
+    apiKey,
+    model,
+    systemInstruction,
+    userContent,
+    jsonHint,
+    extraHeaders,
+  } = params;
   const res = await fetch(baseUrl, {
     method: 'POST',
     signal: AbortSignal.timeout(30000),
@@ -140,8 +157,8 @@ async function tryOpenAICompatible(params: {
       temperature: 0,
       response_format: { type: 'json_object' },
       messages: [
-        { role: 'system', content: `${systemInstruction}\n\n${JSON_CONTRACT_HINT}` },
-        { role: 'user', content: `Analyze this client inquiry:\n\n"""\n${rawRequest}\n"""` },
+        { role: 'system', content: `${systemInstruction}\n\n${jsonHint}` },
+        { role: 'user', content: userContent },
       ],
     }),
   });
@@ -186,8 +203,12 @@ export function hasAnyConfiguredProvider(): boolean {
 export async function runWithMultiProviderFailover(
   preference: ProviderPreference,
   systemInstruction: string,
-  rawRequest: string
+  rawRequest: string,
+  options?: FailoverOptions
 ): Promise<ProviderResult> {
+  const schema = options?.schema ?? ANALYSIS_RESPONSE_SCHEMA;
+  const jsonHint = options?.jsonHint ?? JSON_CONTRACT_HINT;
+  const userContent = options?.userContent ?? `Analyze this client inquiry:\n\n"""\n${rawRequest}\n"""`;
   const keysByProvider: Record<ProviderId, string[]> = {
     gemini: parseKeys(process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEYS),
     groq: parseKeys(process.env.GROQ_API_KEY, process.env.GROQ_API_KEYS),
@@ -288,7 +309,7 @@ export async function runWithMultiProviderFailover(
         try {
           let parsed: Record<string, unknown>;
           if (provider === 'gemini') {
-            parsed = await tryGemini(key, model, systemInstruction, rawRequest);
+            parsed = await tryGemini(key, model, systemInstruction, userContent, schema);
           } else if (provider === 'groq') {
             parsed = await tryOpenAICompatible({
               providerName: 'Groq',
@@ -296,7 +317,8 @@ export async function runWithMultiProviderFailover(
               apiKey: key,
               model,
               systemInstruction,
-              rawRequest,
+              userContent,
+              jsonHint,
             });
           } else if (provider === 'sambanova') {
             parsed = await tryOpenAICompatible({
@@ -305,7 +327,8 @@ export async function runWithMultiProviderFailover(
               apiKey: key,
               model,
               systemInstruction,
-              rawRequest,
+              userContent,
+              jsonHint,
             });
           } else if (provider === 'nvidia') {
             parsed = await tryOpenAICompatible({
@@ -314,7 +337,8 @@ export async function runWithMultiProviderFailover(
               apiKey: key,
               model,
               systemInstruction,
-              rawRequest,
+              userContent,
+              jsonHint,
             });
           } else if (provider === 'openrouter') {
             parsed = await tryOpenAICompatible({
@@ -323,7 +347,8 @@ export async function runWithMultiProviderFailover(
               apiKey: key,
               model,
               systemInstruction,
-              rawRequest,
+              userContent,
+              jsonHint,
               extraHeaders: { 'X-Title': 'BriefReady' },
             });
           } else if (provider === 'huggingface') {
@@ -333,7 +358,8 @@ export async function runWithMultiProviderFailover(
               apiKey: key,
               model,
               systemInstruction,
-              rawRequest,
+              userContent,
+              jsonHint,
             });
           } else if (provider === 'mistral') {
             parsed = await tryOpenAICompatible({
@@ -342,7 +368,8 @@ export async function runWithMultiProviderFailover(
               apiKey: key,
               model,
               systemInstruction,
-              rawRequest,
+              userContent,
+              jsonHint,
             });
           } else {
             parsed = await tryOpenAICompatible({
@@ -351,7 +378,8 @@ export async function runWithMultiProviderFailover(
               apiKey: key,
               model,
               systemInstruction,
-              rawRequest,
+              userContent,
+              jsonHint,
             });
           }
 
