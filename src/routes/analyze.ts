@@ -75,9 +75,9 @@ ZERO-ASSUMPTION RULE:
 4. Mark vague domain buzzwords ("modern", "cinematic", "make it pop", "catchy", "turnkey", "ASAP", "quickly") as UNCLEAR with briefFieldValue = "To be confirmed".
 5. If not mentioned, set exactQuote to null, status to MISSING, and briefFieldValue = "To be confirmed".
 6. For RETAINER_ONGOING or HOURLY_ADVISORY requests, if a dimension genuinely does not apply (e.g. a one-time final sign-off or fixed end date), set status to NOT_APPLICABLE, exactQuote to null, and briefFieldValue to "Not applicable".
-7. Deduplicate clientQuestions (P1, P2, P3) tagged with originating lensIds.
-8. Surface top 2-3 critical blockers in roadblockers linked to unblockingQuestionId.
-9. Split projectPlan into READY tasks (strictly from CONFIRMED items) and BLOCKED tasks (linked to blockedByQuestionId).
+7. Deduplicate questions (P1, P2, P3) tagged with originating lensIds (from activeLenses[].id).
+8. Surface top 2-3 critical blockers in roadblockers, each linked to an existing question id in questions via unblockingQuestionId (e.g. "q1").
+9. Split projectPlan into READY tasks (strictly from CONFIRMED items) and BLOCKED tasks (linked to blockedByQuestionId from questions).
 10. Keep every finding, roadblockImpact, and whyItMatters concise (1 crisp sentence) for low-latency output.`;
 }
 
