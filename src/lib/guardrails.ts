@@ -16,9 +16,21 @@ const ALL_DIMENSIONS: AuditDimension[] = [
   'CLIENT_INPUTS',
   'STYLE_DIRECTION',
   'TIMELINE',
+  'BUDGET',
   'CONSTRAINTS',
   'DONE_CRITERIA',
 ];
+
+const DIMENSION_WEIGHTS: Record<AuditDimension, number> = {
+  SCOPE: 18,
+  DELIVERABLES: 18,
+  TIMELINE: 15,
+  BUDGET: 15,
+  CONSTRAINTS: 12,
+  CLIENT_INPUTS: 10,
+  STYLE_DIRECTION: 6,
+  DONE_CRITERIA: 6,
+};
 
 function normalizeForQuote(s: string): string {
   return s
@@ -70,7 +82,8 @@ function normalizeDimension(dim: string | undefined): AuditDimension {
   if (upper.includes('INPUT') || upper.includes('ASSET')) return 'CLIENT_INPUTS';
   if (upper.includes('STYLE') || upper.includes('DIRECTION') || upper.includes('DESIGN')) return 'STYLE_DIRECTION';
   if (upper.includes('TIMELINE') || upper.includes('SCHEDULE') || upper.includes('DEADLINE')) return 'TIMELINE';
-  if (upper.includes('CONSTRAINT') || upper.includes('BUDGET') || upper.includes('REVISION')) return 'CONSTRAINTS';
+  if (upper.includes('BUDGET') || upper.includes('PRICE') || upper.includes('COST') || upper.includes('RATE') || upper.includes('PAYMENT')) return 'BUDGET';
+  if (upper.includes('CONSTRAINT') || upper.includes('REVISION') || upper.includes('FORMAT')) return 'CONSTRAINTS';
   if (upper.includes('DONE') || upper.includes('SIGNOFF') || upper.includes('HANDOFF')) return 'DONE_CRITERIA';
   return 'SCOPE';
 }
@@ -359,7 +372,11 @@ export function applyZeroAssumptionGuardrails(
     if (verifiedVagueTerms.length >= 24) break;
   }
 
-  const readinessScore = calculateReadinessScore(verifiedAuditItems);
+  const readinessScore = calculateReadinessScore(
+    verifiedAuditItems,
+    normalizedRoadblockers,
+    verifiedDeliverables.some((d) => d.confirmed)
+  );
   const readinessLabel =
     readinessScore >= 75
       ? 'Ready to Quote'
@@ -383,7 +400,7 @@ export function applyZeroAssumptionGuardrails(
       summary: briefInput.summary || 'To be confirmed',
       deliverables: verifiedDeliverables,
       timeline: syncBriefField('TIMELINE', briefInput.timeline),
-      budgetOrTier: briefInput.budgetOrTier || 'To be confirmed',
+      budgetOrTier: syncBriefField('BUDGET', briefInput.budgetOrTier),
       constraintsOrFormats: syncBriefField('CONSTRAINTS', briefInput.constraintsOrFormats),
       signOffOwner: syncBriefField('DONE_CRITERIA', briefInput.signOffOwner),
     },
@@ -396,35 +413,63 @@ export function applyZeroAssumptionGuardrails(
   };
 }
 
-const STATUS_PRIORITY: Record<AuditStatus, number> = {
-  CONFIRMED: 3,
-  UNCLEAR: 2,
-  MISSING: 1,
-  NOT_APPLICABLE: 0,
-};
+function statusPoints(status: AuditStatus): number {
+  if (status === 'CONFIRMED') return 100;
+  if (status === 'UNCLEAR') return 35;
+  return 0;
+}
 
-export function calculateReadinessScore(items: PerspectiveAuditItem[]): number {
-  if (items.length === 0) return 0;
+export function calculateReadinessScore(
+  items: PerspectiveAuditItem[],
+  roadblockers: RoadblockerAlert[] = [],
+  hasConfirmedDeliverable = false
+): number {
+  if (items.length === 0 && !hasConfirmedDeliverable) return 0;
 
-  const bestByDimension = new Map<AuditDimension, AuditStatus>();
+  // Group items per dimension so conflicting perspectives average rather than taking optimistic max
+  const grouped = new Map<AuditDimension, AuditStatus[]>();
   for (const item of items) {
-    const current = bestByDimension.get(item.dimension);
-    if (!current || STATUS_PRIORITY[item.status] > STATUS_PRIORITY[current]) {
-      bestByDimension.set(item.dimension, item.status);
-    }
+    const list = grouped.get(item.dimension) ?? [];
+    list.push(item.status);
+    grouped.set(item.dimension, list);
   }
 
-  let total = 0;
-  let applicableCount = 0;
+  let weightedSum = 0;
+  let totalApplicableWeight = 0;
 
   for (const dim of ALL_DIMENSIONS) {
-    const status = bestByDimension.get(dim);
-    if (!status || status === 'NOT_APPLICABLE') continue;
-    applicableCount += 1;
-    if (status === 'CONFIRMED') total += 100;
-    else if (status === 'UNCLEAR') total += 35;
+    const statuses = grouped.get(dim) ?? [];
+    // If all items for this dimension are explicitly NOT_APPLICABLE, exclude from denominator
+    if (statuses.length > 0 && statuses.every((s) => s === 'NOT_APPLICABLE')) {
+      continue;
+    }
+
+    const applicableStatuses = statuses.filter((s) => s !== 'NOT_APPLICABLE');
+    let dimScore = 0;
+    if (applicableStatuses.length > 0) {
+      const sum = applicableStatuses.reduce((acc, s) => acc + statusPoints(s), 0);
+      dimScore = sum / applicableStatuses.length;
+    }
+
+    // Credit verified deliverables if DELIVERABLES audit items were missing/downgraded
+    if (dim === 'DELIVERABLES' && dimScore === 0 && hasConfirmedDeliverable) {
+      dimScore = 50;
+    }
+
+    const weight = DIMENSION_WEIGHTS[dim];
+    weightedSum += dimScore * weight;
+    totalApplicableWeight += weight;
   }
 
-  if (applicableCount === 0) return 0;
-  return Math.round(total / applicableCount);
+  if (totalApplicableWeight === 0) return 0;
+  let score = Math.round(weightedSum / totalApplicableWeight);
+
+  // High-severity roadblocker penalty & cap: active HIGH blockers prevent "Ready to Quote" (>=75)
+  const highBlockers = roadblockers.filter((b) => b.severity === 'HIGH').length;
+  if (highBlockers > 0) {
+    score = Math.max(0, score - Math.min(15, highBlockers * 5));
+    score = Math.min(74, score);
+  }
+
+  return score;
 }

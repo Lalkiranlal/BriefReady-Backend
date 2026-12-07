@@ -59,14 +59,15 @@ DOMAIN, ENGAGEMENT TYPE & ROLE DETECTION:
 - Populate activeLenses with EXACTLY 5 lenses: 4 domain-accurate specialist roles + 1 Roadblocker Finder (id: "ROADBLOCKER_FINDER", roleTitle: "Roadblocker Finder", shortTitle: "Roadblockers", isRoadblocker: true).
 - Every auditItem, roadblocker, question, projectPlan task, and vagueTerm must reference valid IDs from activeLenses.
 
-7 UNIVERSAL AUDIT DIMENSIONS (include at least 1 auditItem for EACH of the 7 dimensions):
+8 UNIVERSAL AUDIT DIMENSIONS (include at least 1 auditItem for EACH of the 8 dimensions):
 1. DELIVERABLES — Quantity, pages/screens, video runtime & aspect ratios, word count, logo variations, physical units, or recurring cadence (e.g. "4 articles/month").
 2. SCOPE — Functional or creative scope (what the deliverable or ongoing engagement must accomplish).
 3. CLIENT_INPUTS — Client-supplied inputs & assets (copy, raw footage, brand guidelines, product photos, measurements, data access).
 4. STYLE_DIRECTION — Concrete moodboards, reference links, or style guides vs. subjective adjectives.
 5. TIMELINE — First-draft review date, feedback turnaround windows, recurring cadence, or hard launch/event deadlines vs. "ASAP".
-6. CONSTRAINTS — Revision rounds, source-file handoff (.fig, .prproj, raw files, repo), commercial usage/licensing, budget/hourly rate caps.
-7. DONE_CRITERIA — Final delivery format, resolution/specs, and final sign-off authority.
+6. BUDGET — Stated budget, hourly/retainer rate, pricing tier, or payment terms.
+7. CONSTRAINTS — Revision rounds, source-file handoff (.fig, .prproj, raw files, repo), commercial usage/licensing, technical constraints.
+8. DONE_CRITERIA — Final delivery format, resolution/specs, and final sign-off authority.
 
 ZERO-ASSUMPTION RULE:
 1. Never invent confirmed requirements, quantities, deadlines, budgets, or technical/creative specs.

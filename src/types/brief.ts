@@ -20,6 +20,7 @@ export type AuditDimension =
   | 'CLIENT_INPUTS'
   | 'STYLE_DIRECTION'
   | 'TIMELINE'
+  | 'BUDGET'
   | 'CONSTRAINTS'
   | 'DONE_CRITERIA';
 

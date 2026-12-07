@@ -57,7 +57,7 @@ Return ONLY valid JSON matching this exact structure (no markdown fences, no com
   ],
   "auditItems": [
     {
-      "dimension": "DELIVERABLES | SCOPE | CLIENT_INPUTS | STYLE_DIRECTION | TIMELINE | CONSTRAINTS | DONE_CRITERIA",
+      "dimension": "DELIVERABLES | SCOPE | CLIENT_INPUTS | STYLE_DIRECTION | TIMELINE | BUDGET | CONSTRAINTS | DONE_CRITERIA",
       "lensId": "must match activeLenses[].id",
       "exactQuote": "verbatim substring from client request OR null",
       "status": "CONFIRMED | UNCLEAR | MISSING | NOT_APPLICABLE",
