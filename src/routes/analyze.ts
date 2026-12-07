@@ -72,7 +72,7 @@ ZERO-ASSUMPTION RULE:
 1. Never invent confirmed requirements, quantities, deadlines, budgets, or technical/creative specs.
 2. Extract exactQuote FIRST as an exact verbatim substring from the client's raw request (copy characters verbatim, no "...").
 3. Only mark status as CONFIRMED when exactQuote explicitly and unambiguously confirms that requirement.
-4. Mark vague domain buzzwords ("modern", "cinematic", "make it pop", "catchy", "turnkey", "ASAP", "quickly") as UNCLEAR with briefFieldValue = "To be confirmed".
+4. Mark vague domain buzzwords ("modern", "cinematic", "make it pop", "catchy", "turnkey", "ASAP", "quickly") and contradictions/impossible asks/risky assumptions as UNCLEAR with a concise exactQuote (3-12 words) and briefFieldValue = "To be confirmed". Also list specific vague words in vagueTerms.
 5. If not mentioned, set exactQuote to null, status to MISSING, and briefFieldValue = "To be confirmed".
 6. For RETAINER_ONGOING or HOURLY_ADVISORY requests, if a dimension genuinely does not apply (e.g. a one-time final sign-off or fixed end date), set status to NOT_APPLICABLE, exactQuote to null, and briefFieldValue to "Not applicable".
 7. Deduplicate questions (P1, P2, P3) tagged with originating lensIds (from activeLenses[].id).

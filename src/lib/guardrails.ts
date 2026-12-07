@@ -36,7 +36,51 @@ export function isVerbatimQuote(rawRequest: string, quote: string | null | undef
   const cleanedQuote = quote.replace(/^[.…\s]+|[.…\s]+$/g, '');
   const normalizedQuote = normalizeForQuote(cleanedQuote);
   if (normalizedQuote.length === 0) return false;
-  return normalizeForQuote(rawRequest).includes(normalizedQuote);
+
+  const normalizedSource = normalizeForQuote(rawRequest);
+  if (normalizedSource.includes(normalizedQuote)) return true;
+
+  // Fallback: strip punctuation/bullets for minor formatting diffs (e.g. colons, bullets, parens)
+  const stripPunct = (s: string) => s.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const plainSource = stripPunct(normalizedSource);
+  const plainQuote = stripPunct(normalizedQuote);
+  if (plainQuote.length >= 4 && plainSource.includes(plainQuote)) return true;
+
+  // Fallback: high-confidence ordered token overlap (>= 80% of 3+ words)
+  const quoteWords = plainQuote.split(' ').filter((w) => w.length > 1);
+  if (quoteWords.length >= 3) {
+    let searchFrom = 0;
+    let matched = 0;
+    for (const word of quoteWords) {
+      const idx = plainSource.indexOf(word, searchFrom);
+      if (idx !== -1 && idx - searchFrom < 120) {
+        matched += 1;
+        searchFrom = idx + word.length;
+      }
+    }
+    if (matched / quoteWords.length >= 0.8) return true;
+  }
+
+  return false;
+}
+
+function normalizeDimension(dim: string | undefined): AuditDimension {
+  const upper = (dim ?? '').toUpperCase().replace(/[^A-Z]/g, '');
+  if (upper.includes('DELIVERABLE')) return 'DELIVERABLES';
+  if (upper.includes('INPUT') || upper.includes('ASSET')) return 'CLIENT_INPUTS';
+  if (upper.includes('STYLE') || upper.includes('DIRECTION') || upper.includes('DESIGN')) return 'STYLE_DIRECTION';
+  if (upper.includes('TIMELINE') || upper.includes('SCHEDULE') || upper.includes('DEADLINE')) return 'TIMELINE';
+  if (upper.includes('CONSTRAINT') || upper.includes('BUDGET') || upper.includes('REVISION')) return 'CONSTRAINTS';
+  if (upper.includes('DONE') || upper.includes('SIGNOFF') || upper.includes('HANDOFF')) return 'DONE_CRITERIA';
+  return 'SCOPE';
+}
+
+function normalizeStatus(status: string | undefined): AuditStatus {
+  const upper = (status ?? '').toUpperCase().replace(/[\s-]+/g, '_');
+  if (upper === 'CONFIRMED') return 'CONFIRMED';
+  if (upper === 'UNCLEAR' || upper === 'AMBIGUOUS' || upper === 'VAGUE') return 'UNCLEAR';
+  if (upper === 'NOT_APPLICABLE' || upper === 'NA' || upper === 'N_A') return 'NOT_APPLICABLE';
+  return 'MISSING';
 }
 
 export function applyZeroAssumptionGuardrails(
@@ -92,18 +136,25 @@ export function applyZeroAssumptionGuardrails(
 
   const verifiedAuditItems: PerspectiveAuditItem[] = auditItemsInput.map((item) => {
     const lensId = normalizeLensId(item.lensId);
-    if (item.status === 'NOT_APPLICABLE') {
+    const dimension = normalizeDimension(item.dimension);
+    const status = normalizeStatus(item.status);
+
+    if (status === 'NOT_APPLICABLE') {
       return {
         ...item,
+        dimension,
+        status,
         lensId,
         exactQuote: null,
         briefFieldValue: item.briefFieldValue || 'Not applicable',
       };
     }
 
-    if (item.status === 'MISSING') {
+    if (status === 'MISSING') {
       return {
         ...item,
+        dimension,
+        status,
         lensId,
         exactQuote: null,
         briefFieldValue: 'To be confirmed',
@@ -115,6 +166,7 @@ export function applyZeroAssumptionGuardrails(
       downgradedCount += 1;
       return {
         ...item,
+        dimension,
         lensId,
         exactQuote: null,
         status: 'MISSING',
@@ -125,15 +177,17 @@ export function applyZeroAssumptionGuardrails(
       };
     }
 
-    if (item.status === 'UNCLEAR') {
+    if (status === 'UNCLEAR') {
       return {
         ...item,
+        dimension,
+        status,
         lensId,
         briefFieldValue: 'To be confirmed',
       };
     }
 
-    return { ...item, lensId };
+    return { ...item, dimension, status, lensId };
   });
 
   // Normalize roadblockers & questions (supporting alternate LLM keys like clientQuestions)
@@ -275,6 +329,35 @@ export function applyZeroAssumptionGuardrails(
   const verifiedVagueTerms: VagueTermHighlight[] = vagueTermsInput.filter((v) =>
     isVerbatimQuote(rawRequest, v.phrase)
   );
+
+  // Deterministic fallback scanner for high-signal ambiguous buzzwords/quantifiers
+  const DETERMINISTIC_VAGUE_RULES: Array<{ pattern: RegExp; reason: string }> = [
+    { pattern: /\b(asap|as soon as possible|urgent|urgently|immediately)\b/gi, reason: 'Unbounded urgency without a concrete target date or milestone.' },
+    { pattern: /\b(quickly|fast|rapidly|soon)\b/gi, reason: 'Subjective timeline term without an explicit deadline.' },
+    { pattern: /\b(modern|sleek|clean|minimalist|catchy|cinematic|professional|high[- ]quality|user[- ]friendly|seamless|scalable|turnkey)\b/gi, reason: 'Subjective quality adjective without concrete references or acceptance criteria.' },
+    { pattern: /\b(make it pop|wow factor|next level|best in class)\b/gi, reason: 'Ambiguous creative direction; requires concrete visual/reference examples.' },
+    { pattern: /\b(simple|basic|lightweight|easy)\b/gi, reason: 'Relative scope term that can hide unstated features or edge cases.' },
+    { pattern: /\b(tbd|to be decided|flexible|negotiable|approx\.?|approximately|roughly|around)\b/gi, reason: 'Open-ended placeholder; confirm exact figure or constraint before quoting.' },
+    { pattern: /\b(etc\.?|and more|and so on|a few|some|several)\b/gi, reason: 'Open-ended quantity that risks unbounded scope creep.' },
+  ];
+
+  const existingVagueLower = new Set(verifiedVagueTerms.map((v) => v.phrase.toLowerCase()));
+  for (const rule of DETERMINISTIC_VAGUE_RULES) {
+    let match: RegExpExecArray | null;
+    while ((match = rule.pattern.exec(rawRequest)) !== null) {
+      const phrase = match[0];
+      if (!existingVagueLower.has(phrase.toLowerCase())) {
+        existingVagueLower.add(phrase.toLowerCase());
+        verifiedVagueTerms.push({
+          phrase,
+          reason: rule.reason,
+          lensId: fallbackLensId,
+        });
+      }
+      if (verifiedVagueTerms.length >= 24) break;
+    }
+    if (verifiedVagueTerms.length >= 24) break;
+  }
 
   const readinessScore = calculateReadinessScore(verifiedAuditItems);
   const readinessLabel =
