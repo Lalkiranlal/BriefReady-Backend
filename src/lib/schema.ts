@@ -14,6 +14,7 @@ export const ANALYSIS_RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,
   propertyOrdering: [
     'detectedDomain',
+    'engagementType',
     'activeLenses',
     'auditItems',
     'roadblockers',
@@ -24,6 +25,7 @@ export const ANALYSIS_RESPONSE_SCHEMA: Schema = {
   ],
   required: [
     'detectedDomain',
+    'engagementType',
     'activeLenses',
     'auditItems',
     'roadblockers',
@@ -37,6 +39,12 @@ export const ANALYSIS_RESPONSE_SCHEMA: Schema = {
       type: Type.STRING,
       description:
         'Detected freelance discipline, e.g. "Software & Web Development", "Video Production & Editing", "Graphic & Brand Design", "Copywriting & Marketing", or "Architecture, Events & Custom Goods".',
+    },
+    engagementType: {
+      type: Type.STRING,
+      enum: ['FIXED_PROJECT', 'RETAINER_ONGOING', 'HOURLY_ADVISORY'],
+      description:
+        'Engagement model: FIXED_PROJECT for one-off deliverables, RETAINER_ONGOING for recurring monthly/weekly work, HOURLY_ADVISORY for open-ended consulting.',
     },
     activeLenses: {
       type: Type.ARRAY,
@@ -81,7 +89,7 @@ export const ANALYSIS_RESPONSE_SCHEMA: Schema = {
           },
           status: {
             type: Type.STRING,
-            enum: ['CONFIRMED', 'UNCLEAR', 'MISSING'],
+            enum: ['CONFIRMED', 'UNCLEAR', 'MISSING', 'NOT_APPLICABLE'],
           },
           finding: { type: Type.STRING },
           roadblockImpact: {

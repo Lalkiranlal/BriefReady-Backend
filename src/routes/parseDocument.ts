@@ -22,7 +22,7 @@ parseDocumentRouter.post('/parse-document', upload.single('file'), async (req, r
     const ext = name.split('.').pop()?.toLowerCase() ?? '';
     let text = '';
 
-    if (ext === 'md' || ext === 'markdown' || ext === 'txt') {
+    if (ext === 'md' || ext === 'markdown' || ext === 'txt' || ext === 'csv') {
       text = file.buffer.toString('utf8');
     } else if (ext === 'docx') {
       const result = await mammoth.extractRawText({ buffer: file.buffer });
@@ -32,7 +32,7 @@ parseDocumentRouter.post('/parse-document', upload.single('file'), async (req, r
       text = Array.isArray(result.text) ? result.text.join('\n') : result.text;
     } else {
       res.status(400).json({
-        error: 'Unsupported file type. Please upload a .docx, .pdf, .md, or .txt file.',
+        error: 'Unsupported file type. Please upload a .docx, .pdf, .md, .txt, or .csv file.',
       });
       return;
     }

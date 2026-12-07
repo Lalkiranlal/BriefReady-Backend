@@ -1,15 +1,38 @@
 import type {
   AnalysisResponse,
+  AuditDimension,
+  AuditStatus,
   PerspectiveAuditItem,
   VagueTermHighlight,
 } from '../types/brief.js';
 
+const ALL_DIMENSIONS: AuditDimension[] = [
+  'DELIVERABLES',
+  'SCOPE',
+  'CLIENT_INPUTS',
+  'STYLE_DIRECTION',
+  'TIMELINE',
+  'CONSTRAINTS',
+  'DONE_CRITERIA',
+];
+
+function normalizeForQuote(s: string): string {
+  return s
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/-\r?\n\s*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 export function isVerbatimQuote(rawRequest: string, quote: string | null | undefined): boolean {
   if (!quote) return false;
-  const normalize = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
-  const normalizedQuote = normalize(quote);
+  const cleanedQuote = quote.replace(/^[.…\s]+|[.…\s]+$/g, '');
+  const normalizedQuote = normalizeForQuote(cleanedQuote);
   if (normalizedQuote.length === 0) return false;
-  return normalize(rawRequest).includes(normalizedQuote);
+  return normalizeForQuote(rawRequest).includes(normalizedQuote);
 }
 
 export function applyZeroAssumptionGuardrails(
@@ -35,6 +58,14 @@ export function applyZeroAssumptionGuardrails(
   const vagueTermsInput = Array.isArray(payload.vagueTerms) ? payload.vagueTerms : [];
 
   const verifiedAuditItems: PerspectiveAuditItem[] = auditItemsInput.map((item) => {
+    if (item.status === 'NOT_APPLICABLE') {
+      return {
+        ...item,
+        exactQuote: null,
+        briefFieldValue: item.briefFieldValue || 'Not applicable',
+      };
+    }
+
     if (item.status === 'MISSING') {
       return {
         ...item,
@@ -94,6 +125,7 @@ export function applyZeroAssumptionGuardrails(
   return {
     rawRequest,
     detectedDomain: payload.detectedDomain || 'General Freelance Project',
+    engagementType: payload.engagementType || 'FIXED_PROJECT',
     activeLenses: Array.isArray(payload.activeLenses) ? payload.activeLenses : [],
     readinessScore,
     readinessLabel,
@@ -119,12 +151,35 @@ export function applyZeroAssumptionGuardrails(
   };
 }
 
+const STATUS_PRIORITY: Record<AuditStatus, number> = {
+  CONFIRMED: 3,
+  UNCLEAR: 2,
+  MISSING: 1,
+  NOT_APPLICABLE: 0,
+};
+
 export function calculateReadinessScore(items: PerspectiveAuditItem[]): number {
   if (items.length === 0) return 0;
-  const total = items.reduce((acc, item) => {
-    if (item.status === 'CONFIRMED') return acc + 100;
-    if (item.status === 'UNCLEAR') return acc + 35;
-    return acc;
-  }, 0);
-  return Math.round(total / items.length);
+
+  const bestByDimension = new Map<AuditDimension, AuditStatus>();
+  for (const item of items) {
+    const current = bestByDimension.get(item.dimension);
+    if (!current || STATUS_PRIORITY[item.status] > STATUS_PRIORITY[current]) {
+      bestByDimension.set(item.dimension, item.status);
+    }
+  }
+
+  let total = 0;
+  let applicableCount = 0;
+
+  for (const dim of ALL_DIMENSIONS) {
+    const status = bestByDimension.get(dim);
+    if (!status || status === 'NOT_APPLICABLE') continue;
+    applicableCount += 1;
+    if (status === 'CONFIRMED') total += 100;
+    else if (status === 'UNCLEAR') total += 35;
+  }
+
+  if (applicableCount === 0) return 0;
+  return Math.round(total / applicableCount);
 }

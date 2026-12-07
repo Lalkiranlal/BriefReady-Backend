@@ -51,6 +51,7 @@ const JSON_CONTRACT_HINT = `
 Return ONLY valid JSON matching this exact structure (no markdown fences, no commentary):
 {
   "detectedDomain": "string",
+  "engagementType": "FIXED_PROJECT | RETAINER_ONGOING | HOURLY_ADVISORY",
   "activeLenses": [
     { "id": "UPPER_SNAKE", "roleTitle": "string", "shortTitle": "string", "focusSummary": "string", "isRoadblocker": false }
   ],
@@ -59,7 +60,7 @@ Return ONLY valid JSON matching this exact structure (no markdown fences, no com
       "dimension": "DELIVERABLES | SCOPE | CLIENT_INPUTS | STYLE_DIRECTION | TIMELINE | CONSTRAINTS | DONE_CRITERIA",
       "lensId": "must match activeLenses[].id",
       "exactQuote": "verbatim substring from client request OR null",
-      "status": "CONFIRMED | UNCLEAR | MISSING",
+      "status": "CONFIRMED | UNCLEAR | MISSING | NOT_APPLICABLE",
       "finding": "string",
       "roadblockImpact": "string (required when UNCLEAR or MISSING)",
       "briefFieldValue": "confirmed value OR 'To be confirmed'"
@@ -104,7 +105,7 @@ async function tryGemini(
         systemInstruction,
         responseMimeType: 'application/json',
         responseSchema: ANALYSIS_RESPONSE_SCHEMA,
-        temperature: 0.1,
+        temperature: 0,
       },
     }),
     timeoutPromise,
@@ -136,7 +137,7 @@ async function tryOpenAICompatible(params: {
     },
     body: JSON.stringify({
       model,
-      temperature: 0.1,
+      temperature: 0,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: `${systemInstruction}\n\n${JSON_CONTRACT_HINT}` },
