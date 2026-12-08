@@ -6,6 +6,8 @@ import type {
   DynamicRoleLens,
   PerspectiveAuditItem,
   ProjectTask,
+  ReadinessBreakdown,
+  ReadinessDimensionBreakdown,
   RoadblockerAlert,
   VagueTermHighlight,
 } from '../types/brief.js';
@@ -344,14 +346,44 @@ export function applyZeroAssumptionGuardrails(
   );
 
   // Deterministic fallback scanner for high-signal ambiguous buzzwords/quantifiers
-  const DETERMINISTIC_VAGUE_RULES: Array<{ pattern: RegExp; reason: string }> = [
-    { pattern: /\b(asap|as soon as possible|urgent|urgently|immediately)\b/gi, reason: 'Unbounded urgency without a concrete target date or milestone.' },
-    { pattern: /\b(quickly|fast|rapidly|soon)\b/gi, reason: 'Subjective timeline term without an explicit deadline.' },
-    { pattern: /\b(modern|sleek|clean|minimalist|catchy|cinematic|professional|high[- ]quality|user[- ]friendly|seamless|scalable|turnkey)\b/gi, reason: 'Subjective quality adjective without concrete references or acceptance criteria.' },
-    { pattern: /\b(make it pop|wow factor|next level|best in class)\b/gi, reason: 'Ambiguous creative direction; requires concrete visual/reference examples.' },
-    { pattern: /\b(simple|basic|lightweight|easy)\b/gi, reason: 'Relative scope term that can hide unstated features or edge cases.' },
-    { pattern: /\b(tbd|to be decided|flexible|negotiable|approx\.?|approximately|roughly|around)\b/gi, reason: 'Open-ended placeholder; confirm exact figure or constraint before quoting.' },
-    { pattern: /\b(etc\.?|and more|and so on|a few|some|several)\b/gi, reason: 'Open-ended quantity that risks unbounded scope creep.' },
+  const DETERMINISTIC_VAGUE_RULES: Array<{
+    pattern: RegExp;
+    reason: string;
+    ignoreFollowing?: RegExp;
+  }> = [
+    {
+      pattern: /\b(asap|as soon as possible|urgent|urgently|immediately)\b/gi,
+      reason: 'Unbounded urgency without a concrete target date or milestone.',
+    },
+    {
+      pattern: /\b(quickly|fast|rapidly|soon)\b/gi,
+      reason: 'Subjective timeline term without an explicit deadline.',
+      ignoreFollowing: /^\s*(load|loading|performance|turnaround\s*\(\d|\d)/i,
+    },
+    {
+      pattern:
+        /\b(modern|sleek|clean|minimalist|catchy|cinematic|professional|high[- ]quality|user[- ]friendly|seamless|scalable|turnkey)\b/gi,
+      reason: 'Subjective quality adjective without concrete references or acceptance criteria.',
+      ignoreFollowing: /^\s*(code|architecture|install|room|energy|slate)/i,
+    },
+    {
+      pattern: /\b(make it pop|wow factor|next level|best in class)\b/gi,
+      reason: 'Ambiguous creative direction; requires concrete visual/reference examples.',
+    },
+    {
+      pattern: /\b(simple|basic|lightweight|easy)\b/gi,
+      reason: 'Relative scope term that can hide unstated features or edge cases.',
+      ignoreFollowing: /^\s*(auth|authentication|crud|plan|tier)/i,
+    },
+    {
+      pattern: /\b(tbd|to be decided|flexible|negotiable|approx\.?|approximately|roughly|around)\b/gi,
+      reason: 'Open-ended placeholder; confirm exact figure or constraint before quoting.',
+      ignoreFollowing: /^\s*([$€£₹]?\s*\d+|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))/i,
+    },
+    {
+      pattern: /\b(etc\.?|and more|and so on|a few|some|several)\b/gi,
+      reason: 'Open-ended quantity that risks unbounded scope creep.',
+    },
   ];
 
   const existingVagueLower = new Set(verifiedVagueTerms.map((v) => v.phrase.toLowerCase()));
@@ -359,6 +391,10 @@ export function applyZeroAssumptionGuardrails(
     let match: RegExpExecArray | null;
     while ((match = rule.pattern.exec(rawRequest)) !== null) {
       const phrase = match[0];
+      const trailing = rawRequest.slice(match.index + phrase.length, match.index + phrase.length + 32);
+      if (rule.ignoreFollowing && rule.ignoreFollowing.test(trailing)) {
+        continue;
+      }
       if (!existingVagueLower.has(phrase.toLowerCase())) {
         existingVagueLower.add(phrase.toLowerCase());
         verifiedVagueTerms.push({
@@ -372,38 +408,38 @@ export function applyZeroAssumptionGuardrails(
     if (verifiedVagueTerms.length >= 24) break;
   }
 
-  const readinessScore = calculateReadinessScore(
-    verifiedAuditItems,
-    normalizedRoadblockers,
-    verifiedDeliverables.some((d) => d.confirmed)
-  );
-  const readinessLabel =
-    readinessScore >= 75
-      ? 'Ready to Quote'
-      : readinessScore >= 40
-        ? 'Needs Clarification'
-        : 'High Risk — Do Not Start';
+  const syncedBrief = {
+    projectTitle: briefInput.projectTitle || 'Untitled Client Brief',
+    summary: briefInput.summary || 'To be confirmed',
+    deliverables: verifiedDeliverables,
+    timeline: syncBriefField('TIMELINE', briefInput.timeline),
+    budgetOrTier: syncBriefField('BUDGET', briefInput.budgetOrTier),
+    constraintsOrFormats: syncBriefField('CONSTRAINTS', briefInput.constraintsOrFormats),
+    signOffOwner: syncBriefField('DONE_CRITERIA', briefInput.signOffOwner),
+  };
+
+  const readiness = evaluateReadiness({
+    rawRequest,
+    items: verifiedAuditItems,
+    roadblockers: normalizedRoadblockers,
+    vagueTerms: verifiedVagueTerms,
+    hasConfirmedDeliverable: verifiedDeliverables.some((d) => d.confirmed),
+    brief: syncedBrief,
+  });
 
   return {
     rawRequest,
     detectedDomain: payload.detectedDomain || 'General Freelance Project',
     engagementType: payload.engagementType || 'FIXED_PROJECT',
     activeLenses,
-    readinessScore,
-    readinessLabel,
+    readinessScore: readiness.score,
+    readinessLabel: readiness.label,
+    readinessBreakdown: readiness.breakdown,
     auditItems: verifiedAuditItems,
     roadblockers: normalizedRoadblockers,
     questions: normalizedQuestions,
     projectPlan: normalizedPlan,
-    brief: {
-      projectTitle: briefInput.projectTitle || 'Untitled Client Brief',
-      summary: briefInput.summary || 'To be confirmed',
-      deliverables: verifiedDeliverables,
-      timeline: syncBriefField('TIMELINE', briefInput.timeline),
-      budgetOrTier: syncBriefField('BUDGET', briefInput.budgetOrTier),
-      constraintsOrFormats: syncBriefField('CONSTRAINTS', briefInput.constraintsOrFormats),
-      signOffOwner: syncBriefField('DONE_CRITERIA', briefInput.signOffOwner),
-    },
+    brief: syncedBrief,
     vagueTerms: verifiedVagueTerms,
     meta: {
       model: meta.model,
@@ -419,14 +455,89 @@ function statusPoints(status: AuditStatus): number {
   return 0;
 }
 
-export function calculateReadinessScore(
-  items: PerspectiveAuditItem[],
-  roadblockers: RoadblockerAlert[] = [],
-  hasConfirmedDeliverable = false
-): number {
-  if (items.length === 0 && !hasConfirmedDeliverable) return 0;
+function detectDeterministicDimensionFloor(
+  rawRequest: string,
+  brief?: {
+    timeline?: string;
+    budgetOrTier?: string;
+    constraintsOrFormats?: string;
+    signOffOwner?: string;
+  }
+): Partial<Record<AuditDimension, number>> {
+  const floors: Partial<Record<AuditDimension, number>> = {};
 
-  // Group items per dimension so conflicting perspectives average rather than taking optimistic max
+  const hasBudgetSignal =
+    /([$€£₹]\s*\d+[\d,.]*\s*k?|\b\d+[\d,.]*\s*k?\s*(usd|eur|gbp|inr|rs|aed|cad|aud|sgd|jpy)\b|\b(usd|eur|gbp|inr|aed|cad|aud|sgd)\s*\d+[\d,.]*\s*k?\b|\b(budget|retainer|rate|fee)\s*(is|of|:)?\s*[$€£₹]?\s*\d+[\d,.]*\s*k?\b|\b\d+\s*\/\s*(hr|hour|mo|month|week)\b)/i.test(
+      rawRequest
+    );
+  if (hasBudgetSignal) floors.BUDGET = 65;
+
+  const hasTimelineSignal =
+    /(\b\d+\s*(day|days|week|weeks|month|months|hrs?|hours)\b|\b20\d{2}-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b|\bby\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|next\s+week|next\s+month|end\s+of\s+(week|month))\b|\b(this\s+weekend|next\s+month|next\s+week)\b|\bq[1-4]\s*20\d{2}\b|\bday\s*1\b)/i.test(
+      rawRequest
+    );
+  if (hasTimelineSignal) floors.TIMELINE = 65;
+
+  const hasDeliverableSignal =
+    /(\b\d+\s+(page|pages|screen|screens|banner|banners|video|videos|reel|reels|article|articles|post|posts|logo|logos|revision|revisions|version|versions|episode|episodes|slide|slides)\b|\b(landing\s+page|mobile\s+app|web\s+app|pitch\s+deck|3d\s+model|floor\s+plan|brand\s+guidelines|podcast\s+episode|wedding\s+shoot|social\s+media\s+kit)\b)/i.test(
+      rawRequest
+    );
+  if (hasDeliverableSignal) floors.DELIVERABLES = 65;
+
+  const hasFormatSignal =
+    /(\.(png|pdf|jpg|jpeg|svg|fig|mp4|mov|docx|csv|md|zip|glb|gltf)\b|\b(png|pdf|svg|figma|4k|1080p|dpi|cmyk|rgb|ios|android|wcag|gdpr|nda|wordpress|shopify|react|next\.js)\b|\b\d+\s+(round|rounds)\s+of\s+revisions?\b)/i.test(
+      rawRequest
+    );
+  if (hasFormatSignal) floors.CONSTRAINTS = 50;
+
+  // Cross-check verified non-placeholder brief fields against rawRequest
+  const isVerifiedField = (val?: string) =>
+    Boolean(
+      val &&
+        val !== 'To be confirmed' &&
+        val !== 'Not applicable' &&
+        isVerbatimQuote(rawRequest, val)
+    );
+  if (isVerifiedField(brief?.timeline)) floors.TIMELINE = Math.max(floors.TIMELINE ?? 0, 75);
+  if (isVerifiedField(brief?.budgetOrTier)) floors.BUDGET = Math.max(floors.BUDGET ?? 0, 75);
+  if (isVerifiedField(brief?.constraintsOrFormats))
+    floors.CONSTRAINTS = Math.max(floors.CONSTRAINTS ?? 0, 75);
+  if (isVerifiedField(brief?.signOffOwner))
+    floors.DONE_CRITERIA = Math.max(floors.DONE_CRITERIA ?? 0, 75);
+
+  return floors;
+}
+
+export function evaluateReadiness(params: {
+  rawRequest?: string;
+  items: PerspectiveAuditItem[];
+  roadblockers?: RoadblockerAlert[];
+  vagueTerms?: VagueTermHighlight[];
+  vagueTermsCount?: number;
+  hasConfirmedDeliverable?: boolean;
+  brief?: {
+    timeline?: string;
+    budgetOrTier?: string;
+    constraintsOrFormats?: string;
+    signOffOwner?: string;
+  };
+}): {
+  score: number;
+  label: AnalysisResponse['readinessLabel'];
+  breakdown: ReadinessBreakdown;
+} {
+  const {
+    rawRequest = '',
+    items,
+    roadblockers = [],
+    vagueTerms = [],
+    vagueTermsCount,
+    hasConfirmedDeliverable = false,
+    brief,
+  } = params;
+
+  const floors = rawRequest ? detectDeterministicDimensionFloor(rawRequest, brief) : {};
+
   const grouped = new Map<AuditDimension, AuditStatus[]>();
   for (const item of items) {
     const list = grouped.get(item.dimension) ?? [];
@@ -436,11 +547,20 @@ export function calculateReadinessScore(
 
   let weightedSum = 0;
   let totalApplicableWeight = 0;
+  const dimensionBreakdowns: ReadinessDimensionBreakdown[] = [];
+  const statusByDim = new Map<AuditDimension, AuditStatus>();
 
   for (const dim of ALL_DIMENSIONS) {
     const statuses = grouped.get(dim) ?? [];
-    // If all items for this dimension are explicitly NOT_APPLICABLE, exclude from denominator
     if (statuses.length > 0 && statuses.every((s) => s === 'NOT_APPLICABLE')) {
+      dimensionBreakdowns.push({
+        dimension: dim,
+        weight: 0,
+        score: 0,
+        status: 'NOT_APPLICABLE',
+        pointsEarned: 0,
+      });
+      statusByDim.set(dim, 'NOT_APPLICABLE');
       continue;
     }
 
@@ -451,25 +571,114 @@ export function calculateReadinessScore(
       dimScore = sum / applicableStatuses.length;
     }
 
-    // Credit verified deliverables if DELIVERABLES audit items were missing/downgraded
     if (dim === 'DELIVERABLES' && dimScore === 0 && hasConfirmedDeliverable) {
       dimScore = 50;
     }
 
+    const floor = floors[dim];
+    if (floor !== undefined && dimScore < floor) {
+      dimScore = floor;
+    }
+
+    const derivedStatus: AuditStatus =
+      dimScore >= 75 ? 'CONFIRMED' : dimScore > 0 ? 'UNCLEAR' : 'MISSING';
+    statusByDim.set(dim, derivedStatus);
+
     const weight = DIMENSION_WEIGHTS[dim];
-    weightedSum += dimScore * weight;
+    const roundedDimScore = Math.round(dimScore);
+    weightedSum += roundedDimScore * weight;
     totalApplicableWeight += weight;
+
+    dimensionBreakdowns.push({
+      dimension: dim,
+      weight,
+      score: roundedDimScore,
+      status: derivedStatus,
+      pointsEarned: Math.round((roundedDimScore * weight) / 100),
+    });
   }
 
-  if (totalApplicableWeight === 0) return 0;
-  let score = Math.round(weightedSum / totalApplicableWeight);
+  if (totalApplicableWeight === 0) {
+    return {
+      score: 0,
+      label: 'High Risk — Do Not Start',
+      breakdown: {
+        dimensions: dimensionBreakdowns,
+        highBlockerPenalty: 0,
+        vagueTermPenalty: 0,
+        missingGates: ['No applicable scope dimensions found'],
+        rawWeightedScore: 0,
+      },
+    };
+  }
 
-  // High-severity roadblocker penalty & cap: active HIGH blockers prevent "Ready to Quote" (>=75)
+  const rawWeightedScore = Math.round(weightedSum / totalApplicableWeight);
   const highBlockers = roadblockers.filter((b) => b.severity === 'HIGH').length;
+  const highBlockerPenalty = Math.min(15, highBlockers * 5);
+
+  // Avoid double-jeopardy: only penalize vague terms when their related dimension isn't already CONFIRMED,
+  // and cap total vagueness penalty at 6% so well-specified briefs with benign adjectives aren't dragged down.
+  const uncompensatedVagueCount =
+    vagueTerms.length > 0
+      ? vagueTerms.filter((v) => {
+          const p = v.phrase.toLowerCase();
+          if (/\b(asap|urgent|quickly|fast|soon)\b/.test(p)) {
+            return statusByDim.get('TIMELINE') !== 'CONFIRMED';
+          }
+          if (/\b(approx|approximately|roughly|around|flexible|negotiable|tbd)\b/.test(p)) {
+            return statusByDim.get('BUDGET') !== 'CONFIRMED';
+          }
+          if (/\b(modern|sleek|clean|minimalist|cinematic|catchy|pop)\b/.test(p)) {
+            return statusByDim.get('STYLE_DIRECTION') !== 'CONFIRMED';
+          }
+          return true;
+        }).length
+      : vagueTermsCount ?? 0;
+
+  const vagueTermPenalty = Math.min(6, uncompensatedVagueCount);
+
+  let score = Math.max(0, rawWeightedScore - highBlockerPenalty - vagueTermPenalty);
+
+  // PM Mandatory Go/No-Go Gates for "Ready to Quote"
+  const missingGates: string[] = [];
   if (highBlockers > 0) {
-    score = Math.max(0, score - Math.min(15, highBlockers * 5));
+    missingGates.push(`${highBlockers} unresolved HIGH roadblocker${highBlockers > 1 ? 's' : ''}`);
     score = Math.min(74, score);
   }
+  if (statusByDim.get('SCOPE') === 'MISSING') {
+    missingGates.push('Scope is missing');
+  }
+  if (statusByDim.get('DELIVERABLES') === 'MISSING') {
+    missingGates.push('Deliverables are missing');
+  }
+  if (statusByDim.get('TIMELINE') === 'MISSING' && statusByDim.get('BUDGET') === 'MISSING') {
+    missingGates.push('Both Timeline and Budget are missing');
+  }
 
-  return score;
+  const label: AnalysisResponse['readinessLabel'] =
+    score >= 75 && missingGates.length === 0
+      ? 'Ready to Quote'
+      : score >= 40
+        ? 'Needs Clarification'
+        : 'High Risk — Do Not Start';
+
+  return {
+    score,
+    label,
+    breakdown: {
+      dimensions: dimensionBreakdowns,
+      highBlockerPenalty,
+      vagueTermPenalty,
+      missingGates,
+      rawWeightedScore,
+    },
+  };
+}
+
+export function calculateReadinessScore(
+  items: PerspectiveAuditItem[],
+  roadblockers: RoadblockerAlert[] = [],
+  hasConfirmedDeliverable = false
+): number {
+  return evaluateReadiness({ items, roadblockers, hasConfirmedDeliverable }).score;
 }

@@ -89,6 +89,22 @@ export interface VagueTermHighlight {
   lensId: string;
 }
 
+export interface ReadinessDimensionBreakdown {
+  dimension: AuditDimension;
+  weight: number;
+  score: number;
+  status: AuditStatus;
+  pointsEarned: number;
+}
+
+export interface ReadinessBreakdown {
+  dimensions: ReadinessDimensionBreakdown[];
+  highBlockerPenalty: number;
+  vagueTermPenalty: number;
+  missingGates: string[];
+  rawWeightedScore: number;
+}
+
 export interface AnalysisResponse {
   rawRequest: string;
   detectedDomain: string;
@@ -96,6 +112,7 @@ export interface AnalysisResponse {
   activeLenses: DynamicRoleLens[];
   readinessScore: number;
   readinessLabel: 'Ready to Quote' | 'Needs Clarification' | 'High Risk — Do Not Start';
+  readinessBreakdown?: ReadinessBreakdown;
   auditItems: PerspectiveAuditItem[];
   roadblockers: RoadblockerAlert[];
   questions: ClientQuestion[];
