@@ -50,8 +50,9 @@ function buildSystemInstruction(domainMode: DomainPreset, customDomainHint?: str
 
   return `You are BriefReady's Adaptive Virtual Review Board. Evaluate any unstructured freelance client inquiry in ONE pass while strictly enforcing the Zero-Assumption Rule.
 
-DOMAIN, ENGAGEMENT TYPE & ROLE DETECTION:
+DOMAIN, ENGAGEMENT TYPE & BRIEF VALIDITY:
 - ${domainDirective}
+- Check if the input text actually relates to any freelance/agency deliverable, service, or project inquiry. Set isValidBrief = true if it does; set isValidBrief = false and nonBriefReason = a short friendly description (e.g. "a personal resume", "an unrelated essay", "a restaurant menu") if it clearly does not describe any freelance/project work.
 - Classify engagementType as:
   - FIXED_PROJECT: one-off deliverables or milestone project
   - RETAINER_ONGOING: recurring monthly/weekly work
@@ -171,18 +172,24 @@ analyzeRouter.post('/analyze', async (req, res) => {
 
 const CHAT_RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,
-  propertyOrdering: ['reply', 'shouldReanalyze'],
-  required: ['reply', 'shouldReanalyze'],
+  propertyOrdering: ['reply', 'shouldReanalyze', 'reanalyzeMode'],
+  required: ['reply', 'shouldReanalyze', 'reanalyzeMode'],
   properties: {
     reply: {
       type: Type.STRING,
       description:
-        'Concise, helpful reply as BriefReady Virtual Review Board bot, grounded strictly in the client brief and Zero-Assumption Rule.',
+        'Warm, friendly, emoji-expressive reply as BriefReady Virtual Review Board bot, grounded strictly in the client brief and Zero-Assumption Rule.',
     },
     shouldReanalyze: {
       type: Type.BOOLEAN,
       description:
-        'True ONLY if the user provided new project facts, client answers, deliverables, timeline, budget, or scope constraints that should be appended and re-audited.',
+        'True if the user provided new project facts OR explicitly asked to re-evaluate / recheck the brief with the chat.',
+    },
+    reanalyzeMode: {
+      type: Type.STRING,
+      enum: ['none', 'append', 'full_chat'],
+      description:
+        '"full_chat" if the user asks to re-evaluate/recheck the whole brief using the chat; "append" if the user added new project facts in this message; "none" otherwise.',
     },
   },
 };
@@ -190,7 +197,8 @@ const CHAT_RESPONSE_SCHEMA: Schema = {
 const CHAT_JSON_HINT = `Return ONLY valid JSON:
 {
   "reply": "string",
-  "shouldReanalyze": false
+  "shouldReanalyze": false,
+  "reanalyzeMode": "none"
 }`;
 
 analyzeRouter.post('/chat', async (req, res) => {
@@ -217,9 +225,10 @@ analyzeRouter.post('/chat', async (req, res) => {
       const hasBrief = Boolean(rawRequest);
       res.json({
         reply: hasBrief
-          ? 'Demo Mode: I noted your message. Add an AI provider key in backend/.env for live conversational Q&A, or edit the brief directly.'
-          : 'Hi! Paste a client inquiry or upload a .docx, .pdf, .md, or .csv file, then click Run Virtual Review — or ask me anything about scoping.',
+          ? '📝 Demo Mode: I noted your message! Add an AI provider key in `backend/.env` for live Q&A, or edit the brief directly. ✨'
+          : '👋 Hey there! Paste a client inquiry or upload a `.docx`, `.pdf`, `.md`, or `.csv` file, then click **Run Review** — or ask me anything about scoping! 💡',
         shouldReanalyze: false,
+        reanalyzeMode: 'none',
         model: 'Demo Mode',
       });
       return;
@@ -228,6 +237,7 @@ analyzeRouter.post('/chat', async (req, res) => {
     const analysisSummary = body.analysis
       ? `Current Audit Summary:
 - Domain: ${body.analysis.detectedDomain ?? 'Unknown'}
+- Valid Freelance Brief: ${body.analysis.isValidBrief === false ? `NO (${body.analysis.nonBriefReason ?? 'does not look like a client brief'})` : 'Yes'}
 - Readiness: ${body.analysis.readinessScore ?? 0}% (${body.analysis.readinessLabel ?? 'N/A'})
 - Roadblockers: ${(body.analysis.roadblockers ?? []).map((r) => r.title).join('; ') || 'None'}
 - Open Questions: ${(body.analysis.questions ?? []).map((q) => `[${q.priority}] ${q.question}`).join(' | ') || 'None'}`
@@ -238,12 +248,14 @@ analyzeRouter.post('/chat', async (req, res) => {
         ? recentHistory.map((m) => `${m.role === 'user' ? 'User' : 'BriefReady'}: ${m.content}`).join('\n')
         : 'None';
 
-    const systemInstruction = `You are the BriefReady Virtual Review Board assistant. You help freelancers and agencies clarify client briefs, spot risks, draft client replies, and incorporate new project details while strictly following the Zero-Assumption Rule (never invent unstated specs, deadlines, or budgets).
+    const systemInstruction = `You are the BriefReady Virtual Review Board assistant! You are warm, friendly, encouraging, and expressive—use natural emojis (like 👋, ✨, 🔍, ⚠️, 🤔, 📋, ✅, 💡) so chatting feels helpful and human, while strictly following the Zero-Assumption Rule (never invent unstated specs, deadlines, or budgets).
 
 Rules:
-- Keep replies concise, practical, and directly grounded in the brief and audit summary below.
-- If the user is asking a question, asking for advice, drafting a client email, or greeting you, answer directly and set shouldReanalyze = false.
-- If the user is providing NEW project details, client answers, constraints, deliverables, timeline, or budget (e.g. "Client confirmed 5 pages and $3,000 budget" or "Add mobile responsiveness"), acknowledge what will be added and set shouldReanalyze = true.`;
+- Keep replies concise, friendly, and directly grounded in the brief, recent chat, and audit summary below.
+- If the uploaded/pasted document does NOT look like any freelance deliverable or client work (e.g. Valid Freelance Brief = NO), gently express doubt ("🤔 Hmm, are you sure this is a client brief?...") and ask how they'd like to proceed.
+- If the user asks you to re-evaluate, recheck, or re-analyze the whole brief with the chat (e.g. "re-evaluate with my chat", "recheck everything", "re-run with our discussion"), enthusiastically confirm you're rechecking the full brief + chat context, set shouldReanalyze = true, and set reanalyzeMode = "full_chat".
+- If the user provides NEW project details, client answers, constraints, deliverables, timeline, or budget, acknowledge them warmly, set shouldReanalyze = true, and set reanalyzeMode = "append".
+- Otherwise (questions, advice, email drafts, greetings), answer helpfully with emojis, set shouldReanalyze = false, and set reanalyzeMode = "none".`;
 
     const userContent = `Client Brief:\n"""\n${rawRequest || '(No brief pasted yet)'}\n"""\n\n${analysisSummary}\n\nRecent Chat:\n${historyText}\n\nUser Message:\n"""\n${message}\n"""`;
 
@@ -261,12 +273,19 @@ Rules:
     const reply =
       typeof parsed.reply === 'string' && parsed.reply.trim()
         ? parsed.reply.trim()
-        : 'Got it — I have updated the session context.';
-    const shouldReanalyze = Boolean(parsed.shouldReanalyze);
+        : '✨ Got it — I have updated the session context!';
+    const reanalyzeMode =
+      parsed.reanalyzeMode === 'full_chat' || parsed.reanalyzeMode === 'append'
+        ? parsed.reanalyzeMode
+        : parsed.shouldReanalyze
+          ? 'append'
+          : 'none';
+    const shouldReanalyze = Boolean(parsed.shouldReanalyze) || reanalyzeMode !== 'none';
 
     res.json({
       reply,
       shouldReanalyze,
+      reanalyzeMode,
       model: `${provider}:${model}`,
     });
   } catch (err) {

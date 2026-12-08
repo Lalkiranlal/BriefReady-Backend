@@ -16,6 +16,8 @@ export const ANALYSIS_RESPONSE_SCHEMA: Schema = {
   propertyOrdering: [
     'detectedDomain',
     'engagementType',
+    'isValidBrief',
+    'nonBriefReason',
     'activeLenses',
     'auditItems',
     'roadblockers',
@@ -27,6 +29,7 @@ export const ANALYSIS_RESPONSE_SCHEMA: Schema = {
   required: [
     'detectedDomain',
     'engagementType',
+    'isValidBrief',
     'activeLenses',
     'auditItems',
     'roadblockers',
@@ -46,6 +49,17 @@ export const ANALYSIS_RESPONSE_SCHEMA: Schema = {
       enum: ['FIXED_PROJECT', 'RETAINER_ONGOING', 'HOURLY_ADVISORY'],
       description:
         'Engagement model: FIXED_PROJECT for one-off deliverables, RETAINER_ONGOING for recurring monthly/weekly work, HOURLY_ADVISORY for open-ended consulting.',
+    },
+    isValidBrief: {
+      type: Type.BOOLEAN,
+      description:
+        'True if the text looks like a freelance/client project inquiry or brief. False if it is unrelated (e.g. a resume, essay, report, recipe, or random non-project text).',
+    },
+    nonBriefReason: {
+      type: Type.STRING,
+      nullable: true,
+      description:
+        'Short explanation when isValidBrief is false (e.g. "this looks like a technical report rather than a client project request").',
     },
     activeLenses: {
       type: Type.ARRAY,

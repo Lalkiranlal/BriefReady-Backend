@@ -109,6 +109,8 @@ export interface AnalysisResponse {
   rawRequest: string;
   detectedDomain: string;
   engagementType?: EngagementType;
+  isValidBrief?: boolean;
+  nonBriefReason?: string;
   activeLenses: DynamicRoleLens[];
   readinessScore: number;
   readinessLabel: 'Ready to Quote' | 'Needs Clarification' | 'High Risk — Do Not Start';

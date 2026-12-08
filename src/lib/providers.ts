@@ -52,6 +52,8 @@ Return ONLY valid JSON matching this exact structure (no markdown fences, no com
 {
   "detectedDomain": "string",
   "engagementType": "FIXED_PROJECT | RETAINER_ONGOING | HOURLY_ADVISORY",
+  "isValidBrief": true,
+  "nonBriefReason": "string or null",
   "activeLenses": [
     { "id": "UPPER_SNAKE", "roleTitle": "string", "shortTitle": "string", "focusSummary": "string", "isRoadblocker": false }
   ],

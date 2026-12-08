@@ -431,6 +431,8 @@ export function applyZeroAssumptionGuardrails(
     rawRequest,
     detectedDomain: payload.detectedDomain || 'General Freelance Project',
     engagementType: payload.engagementType || 'FIXED_PROJECT',
+    isValidBrief: payload.isValidBrief !== false,
+    nonBriefReason: payload.nonBriefReason || undefined,
     activeLenses,
     readinessScore: readiness.score,
     readinessLabel: readiness.label,
