@@ -206,6 +206,14 @@ analyzeRouter.post('/chat', async (req, res) => {
     const body = (req.body ?? {}) as {
       message?: string;
       rawRequest?: string;
+      uploadedFiles?: Array<{ filename: string; ext: string; charCount: number }>;
+      blockerNotes?: Record<string, string>;
+      pastSessionsContext?: Array<{
+        title: string;
+        domain: string;
+        readinessScore: number;
+        constraints?: string;
+      }>;
       analysis?: Partial<AnalysisResponse> | null;
       history?: Array<{ role: 'user' | 'assistant'; content: string }>;
       providerPreference?: ProviderPreference;
@@ -243,6 +251,29 @@ analyzeRouter.post('/chat', async (req, res) => {
 - Open Questions: ${(body.analysis.questions ?? []).map((q) => `[${q.priority}] ${q.question}`).join(' | ') || 'None'}`
       : 'No audit has been run yet.';
 
+    const filesText =
+      Array.isArray(body.uploadedFiles) && body.uploadedFiles.length > 0
+        ? body.uploadedFiles
+            .map((f) => `- ${f.filename} (.${f.ext}, ${f.charCount} chars)`)
+            .join('\n')
+        : 'None';
+
+    const blockerNotesEntries = Object.entries(body.blockerNotes ?? {});
+    const blockerNotesText =
+      blockerNotesEntries.length > 0
+        ? blockerNotesEntries.map(([title, note]) => `- ${title}: "${note}"`).join('\n')
+        : 'None';
+
+    const pastSessionsText =
+      Array.isArray(body.pastSessionsContext) && body.pastSessionsContext.length > 0
+        ? body.pastSessionsContext
+            .map(
+              (s) =>
+                `- ${s.title} (${s.domain}, ${s.readinessScore}%${s.constraints ? `, constraints: ${s.constraints}` : ''})`
+            )
+            .join('\n')
+        : 'None';
+
     const historyText =
       recentHistory.length > 0
         ? recentHistory.map((m) => `${m.role === 'user' ? 'User' : 'BriefReady'}: ${m.content}`).join('\n')
@@ -251,13 +282,13 @@ analyzeRouter.post('/chat', async (req, res) => {
     const systemInstruction = `You are the BriefReady Virtual Review Board assistant! You are warm, friendly, encouraging, and expressive—use natural emojis (like 👋, ✨, 🔍, ⚠️, 🤔, 📋, ✅, 💡) so chatting feels helpful and human, while strictly following the Zero-Assumption Rule (never invent unstated specs, deadlines, or budgets).
 
 Rules:
-- Keep replies concise, friendly, and directly grounded in the brief, recent chat, and audit summary below.
+- Keep replies concise, friendly, and directly grounded in the brief, uploaded files, intentional blocker notes, past session history, and recent chat below.
 - If the uploaded/pasted document does NOT look like a project brief or deliverable request (e.g. Valid Project Brief = NO), gently express doubt ("🤔 Hmm, are you sure this is a project brief?...") and ask how they'd like to proceed.
-- If the user asks you to re-evaluate, recheck, or re-analyze the whole brief with the chat (e.g. "re-evaluate with my chat", "recheck everything", "re-run with our discussion"), enthusiastically confirm you're rechecking the full brief + chat context, set shouldReanalyze = true, and set reanalyzeMode = "full_chat".
+- If the user asks you to re-evaluate, recheck, or re-analyze the whole brief with the chat (e.g. "re-evaluate with my chat", "recheck everything", "re-run with our discussion"), OR replies affirmatively ("yes", "ok", "sure", "go ahead", "do it") after you offered to analyze, recheck, or focus on the uploaded file, enthusiastically confirm you're running the full review now, set shouldReanalyze = true, and set reanalyzeMode = "full_chat".
 - If the user provides NEW project details, client answers, constraints, deliverables, timeline, or budget, acknowledge them warmly, set shouldReanalyze = true, and set reanalyzeMode = "append".
 - Otherwise (questions, advice, email drafts, greetings), answer helpfully with emojis, set shouldReanalyze = false, and set reanalyzeMode = "none".`;
 
-    const userContent = `Client Brief:\n"""\n${rawRequest || '(No brief pasted yet)'}\n"""\n\n${analysisSummary}\n\nRecent Chat:\n${historyText}\n\nUser Message:\n"""\n${message}\n"""`;
+    const userContent = `Uploaded Files:\n${filesText}\n\nClient Brief:\n"""\n${rawRequest || '(No brief pasted yet)'}\n"""\n\n${analysisSummary}\n\nIntentional Blocker Notes:\n${blockerNotesText}\n\nPast User Sessions Context:\n${pastSessionsText}\n\nRecent Chat:\n${historyText}\n\nUser Message:\n"""\n${message}\n"""`;
 
     const { parsed, model, provider } = await runWithMultiProviderFailover(
       providerPreference,
