@@ -10,7 +10,29 @@ export type ProviderId =
   | 'huggingface'
   | 'mistral'
   | 'deepseek';
-export type ProviderPreference = 'auto' | ProviderId;
+export type ProviderPreference = 'auto' | ProviderId | `gemini:${string}`;
+
+export const GEMINI_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-4-hydrogen',
+  'gemini-4-argon',
+  'gemini-4-carbon',
+  'gemini-4-neon',
+  'gemini-3.7-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.1-flash-lite-preview',
+  'gemini-3-flash-preview',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-omni-1.2-flash',
+  'gemini-omni-1.1-flash',
+  'gemini-omni-flash-preview',
+  'gemini-flash-latest',
+  'gemini-flash-lite-latest',
+] as const;
 
 export interface ProviderResult {
   parsed: Record<string, unknown>;
@@ -222,15 +244,22 @@ export async function runWithMultiProviderFailover(
     deepseek: parseKeys(process.env.DEEPSEEK_API_KEY, process.env.DEEPSEEK_API_KEYS),
   };
 
+  const preferredGeminiModel = preference.startsWith('gemini:')
+    ? preference.slice('gemini:'.length).trim()
+    : '';
+  const effectivePreference: 'auto' | ProviderId = preference.startsWith('gemini:')
+    ? 'gemini'
+    : (preference as 'auto' | ProviderId);
+
   const modelsByProvider: Record<ProviderId, string[]> = {
     gemini: Array.from(
-      new Set([
-        process.env.GEMINI_MODEL?.trim() || 'gemini-3.8-flash',
-        'gemini-3.8-flash',
-        'gemini-3.5-flash-lite',
-        'gemini-3.5-flash',
-        'gemini-4-hydrogen',
-      ])
+      new Set(
+        [
+          preferredGeminiModel,
+          process.env.GEMINI_MODEL?.trim() || 'gemini-3.8-flash',
+          ...GEMINI_MODELS,
+        ].filter(Boolean)
+      )
     ),
     groq: Array.from(
       new Set([
@@ -296,9 +325,9 @@ export async function runWithMultiProviderFailover(
     'deepseek',
   ];
   const providerOrder: ProviderId[] =
-    preference === 'auto'
+    effectivePreference === 'auto'
       ? defaultOrder
-      : [preference, ...defaultOrder.filter((p) => p !== preference)];
+      : [effectivePreference, ...defaultOrder.filter((p) => p !== effectivePreference)];
 
   let lastError: unknown;
 
