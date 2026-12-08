@@ -52,7 +52,7 @@ function buildSystemInstruction(domainMode: DomainPreset, customDomainHint?: str
 
 DOMAIN, ENGAGEMENT TYPE & BRIEF VALIDITY:
 - ${domainDirective}
-- Check if the input text actually relates to any freelance/agency deliverable, service, or project inquiry. Set isValidBrief = true if it does; set isValidBrief = false and nonBriefReason = a short friendly description (e.g. "a personal resume", "an unrelated essay", "a restaurant menu") if it clearly does not describe any freelance/project work.
+- Check if the input text actually relates to any deliverable, service, or project brief. Set isValidBrief = true if it does; set isValidBrief = false and nonBriefReason = a short friendly description (e.g. "a personal resume", "an unrelated essay", "a restaurant menu") if it clearly does not describe any project or deliverable work.
 - Classify engagementType as:
   - FIXED_PROJECT: one-off deliverables or milestone project
   - RETAINER_ONGOING: recurring monthly/weekly work
@@ -252,7 +252,7 @@ analyzeRouter.post('/chat', async (req, res) => {
 
 Rules:
 - Keep replies concise, friendly, and directly grounded in the brief, recent chat, and audit summary below.
-- If the uploaded/pasted document does NOT look like any freelance deliverable or client work (e.g. Valid Freelance Brief = NO), gently express doubt ("🤔 Hmm, are you sure this is a client brief?...") and ask how they'd like to proceed.
+- If the uploaded/pasted document does NOT look like a project brief or deliverable request (e.g. Valid Project Brief = NO), gently express doubt ("🤔 Hmm, are you sure this is a project brief?...") and ask how they'd like to proceed.
 - If the user asks you to re-evaluate, recheck, or re-analyze the whole brief with the chat (e.g. "re-evaluate with my chat", "recheck everything", "re-run with our discussion"), enthusiastically confirm you're rechecking the full brief + chat context, set shouldReanalyze = true, and set reanalyzeMode = "full_chat".
 - If the user provides NEW project details, client answers, constraints, deliverables, timeline, or budget, acknowledge them warmly, set shouldReanalyze = true, and set reanalyzeMode = "append".
 - Otherwise (questions, advice, email drafts, greetings), answer helpfully with emojis, set shouldReanalyze = false, and set reanalyzeMode = "none".`;
