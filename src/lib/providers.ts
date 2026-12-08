@@ -52,24 +52,20 @@ function parseKeys(single?: string, multi?: string): string[] {
   );
 }
 
-function isSwitchableError(err: unknown): boolean {
+function isKeyFatalError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   const lower = msg.toLowerCase();
   return (
-    msg.includes('429') ||
-    msg.includes('503') ||
-    msg.includes('502') ||
-    msg.includes('500') ||
-    msg.includes('404') ||
+    msg.includes('401') ||
     msg.includes('402') ||
-    msg.includes('UNAVAILABLE') ||
-    msg.includes('RESOURCE_EXHAUSTED') ||
-    msg.includes('NOT_FOUND') ||
-    msg.includes('rate_limit') ||
-    msg.includes('Rate limit') ||
-    lower.includes('timeout') ||
-    lower.includes('aborted') ||
-    lower.includes('fetch failed')
+    msg.includes('403') ||
+    lower.includes('invalid_api_key') ||
+    lower.includes('invalid api key') ||
+    lower.includes('incorrect api key') ||
+    lower.includes('payment') ||
+    lower.includes('billing') ||
+    lower.includes('insufficient balance') ||
+    lower.includes('more credits')
   );
 }
 
@@ -186,6 +182,7 @@ async function tryOpenAICompatible(params: {
     body: JSON.stringify({
       model,
       temperature: 0,
+      max_tokens: 4096,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: `${systemInstruction}\n\n${jsonHint}` },
@@ -323,13 +320,13 @@ export async function runWithMultiProviderFailover(
 
   const defaultOrder: ProviderId[] = [
     'groq',
-    'sambanova',
     'gemini',
     'nvidia',
     'openrouter',
     'huggingface',
     'mistral',
     'deepseek',
+    'sambanova',
   ];
   const providerOrder: ProviderId[] =
     effectivePreference === 'auto'
@@ -446,13 +443,13 @@ export async function runWithMultiProviderFailover(
           return { parsed, model, provider };
         } catch (err) {
           lastError = err;
-          if (isSwitchableError(err)) {
-            const msg = err instanceof Error ? err.message : String(err);
-            console.warn(`[${provider}/${model}] unavailable (${msg.slice(0, 110)}), failing over...`);
-            continue;
+          const msg = err instanceof Error ? err.message : String(err);
+          if (isKeyFatalError(err)) {
+            console.warn(`[${provider}/${model}] key/billing failed (${msg.slice(0, 160)}), skipping provider/key...`);
+            break;
           }
-          console.warn(`[${provider}/${model}] failed, trying next available key/provider...`);
-          break;
+          console.warn(`[${provider}/${model}] unavailable (${msg.slice(0, 160)}), failing over...`);
+          continue;
         }
       }
     }
