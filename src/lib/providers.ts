@@ -54,6 +54,7 @@ function parseKeys(single?: string, multi?: string): string[] {
 
 function isSwitchableError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
   return (
     msg.includes('429') ||
     msg.includes('503') ||
@@ -65,7 +66,10 @@ function isSwitchableError(err: unknown): boolean {
     msg.includes('RESOURCE_EXHAUSTED') ||
     msg.includes('NOT_FOUND') ||
     msg.includes('rate_limit') ||
-    msg.includes('Rate limit')
+    msg.includes('Rate limit') ||
+    lower.includes('timeout') ||
+    lower.includes('aborted') ||
+    lower.includes('fetch failed')
   );
 }
 
@@ -122,11 +126,12 @@ async function tryGemini(
   model: string,
   systemInstruction: string,
   userContent: string,
-  schema: Schema
+  schema: Schema,
+  timeoutMs = 24000
 ): Promise<Record<string, unknown>> {
   const ai = new GoogleGenAI({ apiKey });
   const timeoutPromise = new Promise<never>((_, reject) =>
-    setTimeout(() => reject(new Error('Gemini timeout after 45s')), 45000)
+    setTimeout(() => reject(new Error(`Gemini timeout after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs)
   );
   const response = await Promise.race([
     ai.models.generateContent({
@@ -157,6 +162,7 @@ async function tryOpenAICompatible(params: {
   userContent: string;
   jsonHint: string;
   extraHeaders?: Record<string, string>;
+  timeoutMs?: number;
 }): Promise<Record<string, unknown>> {
   const {
     providerName,
@@ -167,10 +173,11 @@ async function tryOpenAICompatible(params: {
     userContent,
     jsonHint,
     extraHeaders,
+    timeoutMs = 22000,
   } = params;
   const res = await fetch(baseUrl, {
     method: 'POST',
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(timeoutMs),
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
@@ -330,6 +337,7 @@ export async function runWithMultiProviderFailover(
       : [effectivePreference, ...defaultOrder.filter((p) => p !== effectivePreference)];
 
   let lastError: unknown;
+  const deadline = Date.now() + 46000;
 
   for (const provider of providerOrder) {
     const keys = keysByProvider[provider];
@@ -337,10 +345,24 @@ export async function runWithMultiProviderFailover(
 
     for (const key of keys) {
       for (const model of models) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 2000) {
+          throw lastError instanceof Error
+            ? lastError
+            : new Error('AI providers timed out before completing.');
+        }
+
         try {
           let parsed: Record<string, unknown>;
           if (provider === 'gemini') {
-            parsed = await tryGemini(key, model, systemInstruction, userContent, schema);
+            parsed = await tryGemini(
+              key,
+              model,
+              systemInstruction,
+              userContent,
+              schema,
+              Math.min(24000, remaining)
+            );
           } else if (provider === 'groq') {
             parsed = await tryOpenAICompatible({
               providerName: 'Groq',
@@ -350,6 +372,7 @@ export async function runWithMultiProviderFailover(
               systemInstruction,
               userContent,
               jsonHint,
+              timeoutMs: Math.min(22000, remaining),
             });
           } else if (provider === 'sambanova') {
             parsed = await tryOpenAICompatible({
@@ -360,6 +383,7 @@ export async function runWithMultiProviderFailover(
               systemInstruction,
               userContent,
               jsonHint,
+              timeoutMs: Math.min(22000, remaining),
             });
           } else if (provider === 'nvidia') {
             parsed = await tryOpenAICompatible({
@@ -370,6 +394,7 @@ export async function runWithMultiProviderFailover(
               systemInstruction,
               userContent,
               jsonHint,
+              timeoutMs: Math.min(22000, remaining),
             });
           } else if (provider === 'openrouter') {
             parsed = await tryOpenAICompatible({
@@ -381,6 +406,7 @@ export async function runWithMultiProviderFailover(
               userContent,
               jsonHint,
               extraHeaders: { 'X-Title': 'BriefReady' },
+              timeoutMs: Math.min(22000, remaining),
             });
           } else if (provider === 'huggingface') {
             parsed = await tryOpenAICompatible({
@@ -391,6 +417,7 @@ export async function runWithMultiProviderFailover(
               systemInstruction,
               userContent,
               jsonHint,
+              timeoutMs: Math.min(22000, remaining),
             });
           } else if (provider === 'mistral') {
             parsed = await tryOpenAICompatible({
@@ -401,6 +428,7 @@ export async function runWithMultiProviderFailover(
               systemInstruction,
               userContent,
               jsonHint,
+              timeoutMs: Math.min(22000, remaining),
             });
           } else {
             parsed = await tryOpenAICompatible({
@@ -411,6 +439,7 @@ export async function runWithMultiProviderFailover(
               systemInstruction,
               userContent,
               jsonHint,
+              timeoutMs: Math.min(22000, remaining),
             });
           }
 
