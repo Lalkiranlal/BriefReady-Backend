@@ -481,13 +481,13 @@ function detectDeterministicDimensionFloor(
   if (hasTimelineSignal) floors.TIMELINE = 65;
 
   const hasDeliverableSignal =
-    /(\b\d+\s+(page|pages|screen|screens|banner|banners|video|videos|reel|reels|article|articles|post|posts|logo|logos|revision|revisions|version|versions|episode|episodes|slide|slides)\b|\b(landing\s+page|mobile\s+app|web\s+app|pitch\s+deck|3d\s+model|floor\s+plan|brand\s+guidelines|podcast\s+episode|wedding\s+shoot|social\s+media\s+kit)\b)/i.test(
+    /(\b\d+\s+(page|pages|screen|screens|banner|banners|video|videos|reel|reels|article|articles|post|posts|logo|logos|revision|revisions|version|versions|episode|episodes|slide|slides)\b|\b(landing\s+page|mobile\s+app|web\s+app|ad-blocker\s+app|pitch\s+deck|3d\s+model|floor\s+plan|brand\s+guidelines|podcast\s+episode|wedding\s+shoot|social\s+media\s+kit|deliverables)\b)/i.test(
       rawRequest
     );
   if (hasDeliverableSignal) floors.DELIVERABLES = 65;
 
   const hasFormatSignal =
-    /(\.(png|pdf|jpg|jpeg|svg|fig|mp4|mov|docx|csv|md|zip|glb|gltf)\b|\b(png|pdf|svg|figma|4k|1080p|dpi|cmyk|rgb|ios|android|wcag|gdpr|nda|wordpress|shopify|react|next\.js)\b|\b\d+\s+(round|rounds)\s+of\s+revisions?\b)/i.test(
+    /(\.(png|pdf|jpg|jpeg|svg|fig|mp4|mov|docx|csv|md|zip|glb|gltf|txt|swift|kt|dart)\b|\b(png|pdf|svg|figma|4k|1080p|dpi|cmyk|rgb|ios|android|wcag|gdpr|nda|wordpress|shopify|react|next\.js|flutter|kotlin|swift|typescript)\b|\b\d+\s+(round|rounds)\s+of\s+revisions?\b)/i.test(
       rawRequest
     );
   if (hasFormatSignal) floors.CONSTRAINTS = 50;

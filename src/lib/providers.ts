@@ -69,6 +69,19 @@ function isKeyFatalError(err: unknown): boolean {
   );
 }
 
+function isKeyRateLimitError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
+  return (
+    msg.includes('429') ||
+    lower.includes('rate limit') ||
+    lower.includes('rate_limit') ||
+    lower.includes('quota') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('too many requests')
+  );
+}
+
 const JSON_CONTRACT_HINT = `
 Return ONLY valid JSON matching this exact structure (no markdown fences, no commentary):
 {
@@ -339,9 +352,14 @@ export async function runWithMultiProviderFailover(
   for (const provider of providerOrder) {
     const keys = keysByProvider[provider];
     const models = modelsByProvider[provider];
+    const skippedKeys = new Set<string>();
 
-    for (const key of keys) {
-      for (const model of models) {
+    for (const model of models) {
+      if (skippedKeys.size >= keys.length) break;
+
+      for (const key of keys) {
+        if (skippedKeys.has(key)) continue;
+
         const remaining = deadline - Date.now();
         if (remaining <= 2000) {
           throw lastError instanceof Error
@@ -440,12 +458,26 @@ export async function runWithMultiProviderFailover(
             });
           }
 
+          if (!options?.schema) {
+            const hasLenses = Array.isArray(parsed.activeLenses) && parsed.activeLenses.length > 0;
+            const hasAuditItems = Array.isArray(parsed.auditItems) && parsed.auditItems.length > 0;
+            if (!hasLenses || !hasAuditItems) {
+              throw new Error('Incomplete analysis JSON (missing activeLenses or auditItems).');
+            }
+          }
+
           return { parsed, model, provider };
         } catch (err) {
           lastError = err;
           const msg = err instanceof Error ? err.message : String(err);
-          if (isKeyFatalError(err)) {
-            console.warn(`[${provider}/${model}] key/billing failed (${msg.slice(0, 160)}), skipping provider/key...`);
+          const lower = msg.toLowerCase();
+          if (isKeyFatalError(err) || isKeyRateLimitError(err)) {
+            skippedKeys.add(key);
+            console.warn(`[${provider}/${model}] key/quota failed (${msg.slice(0, 160)}), rotating to next key...`);
+            continue;
+          }
+          if (msg.includes('404') || lower.includes('not found')) {
+            console.warn(`[${provider}/${model}] model unavailable (${msg.slice(0, 160)}), trying next model...`);
             break;
           }
           console.warn(`[${provider}/${model}] unavailable (${msg.slice(0, 160)}), failing over...`);
